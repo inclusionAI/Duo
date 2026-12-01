@@ -209,7 +209,8 @@ RECORDINGS=/data/duo-recordings
   --reference-image "$PRESETS/portraits/seaside/portrait.jpg" \
   --reference-latent "$PRESETS/portraits/seaside/reference.pt" \
   --engine-python "$ENGINE" --web-python "$ENGINE" \
-  --clean-history-chunks 2 --recordings-dir "$RECORDINGS" \
+  --first-gen-ref-chunks 10 --kv-reset-chunks 20 \
+  --recordings-dir "$RECORDINGS" \
   --backend-port 8091 --web-host 0.0.0.0 --web-port 8080
 
 nohup bash "$RUNTIME/serve.sh" --init-timeout 1500 --stage-init-timeout 900 \
@@ -217,10 +218,19 @@ nohup bash "$RUNTIME/serve.sh" --init-timeout 1500 --stage-init-timeout 900 \
 nohup bash "$RUNTIME/run-web.sh" > "$RUNTIME/web.log" 2>&1 < /dev/null &
 ```
 
-This selects FP8 GEMM with BF16 attention. BF16 and DCP alternatives and FP8
+This selects FP8 GEMM with BF16 attention, ten permanent generated-KV anchors
+and a periodic ordinary-history cut every twenty blocks. This mode cannot be
+combined with `--clean-history-chunks`. To use the older bounded clean window,
+set `--first-gen-ref-chunks 0 --kv-reset-chunks 0` explicitly.
+
+BF16 and DCP alternatives and FP8
 attention calibration are described in the [serving example](../third_party/vllm-omni/apps/duo/README.md)
 and [FP8 guide](fp8.md). The bundled reference tensors match the original
 codec; re-encode them when using another codec.
+
+The page exposes a microphone noise threshold, default -40 dBFS. It can be
+adjusted during live calls; clearing the field disables it. Low-volume input
+blocks are replaced with silence. Uploaded-video audio is unchanged.
 
 The gateway warms both demo personas and both output orientations. Wait for
 `Model warmup completed` in `web.log` and `ready: true` from

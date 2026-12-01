@@ -55,6 +55,15 @@ preset's `portrait.jpg` and `reference.pt` as `--reference-image` and
 `--reference-latent`. See the [preset notes](assets/personas/README.md).
 Custom images and changed codecs still require reference encoding.
 
+## Microphone Noise Gate
+
+The browser exposes a live microphone threshold in dBFS, defaulting to -40.
+It can be changed during a call; clearing the field disables the gate. Each
+input block below the RMS threshold is replaced with zeros and marked silent
+before submission. The page shows the measured input level and whether the
+block was muted. Uploaded videos and sample playback keep their own audio
+processing.
+
 ## Prepare a Reference Latent
 
 Place a portrait named `portrait.jpg` in an operator-owned directory, sized for

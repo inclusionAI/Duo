@@ -36,6 +36,12 @@ function send(s,obj){if(current===s&&s.ws?.readyState===1)s.ws.send(JSON.stringi
 function end(s,message){if(current!==s)return;send(s,{type:'session.close'});current=null;clearInterval(s.firstFrameTimer);if(s.decoder&&s.decoder.state!=='closed')s.decoder.close();for(const frame of s.frames)frame.img.close?.();s.ws?.close();s.creditSocket?.close();s.stream?.getTracks().forEach(t=>t.stop());s.audio?.close().catch(()=>{});s.inputAudio?.close().catch(()=>{});const v=el('input');v.classList.remove('live-mirror');v.pause();v.srcObject=null;v.removeAttribute('src');v.load();el('inHint').hidden=false;el('status').textContent=message;controls()}
 function encode(arr){const bytes=new Uint8Array(arr.buffer,arr.byteOffset,arr.byteLength);let data='';for(let i=0;i<bytes.length;i+=8192)data+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(data)}
 function drawContained(ctx,image,sourceWidth,sourceHeight,width,height){const scale=Math.min(width/sourceWidth,height/sourceHeight),w=sourceWidth*scale,h=sourceHeight*scale;ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);ctx.drawImage(image,(width-w)/2,(height-h)/2,w,h)}
+function gateMicAudio(pcm,thresholdDb){
+  const rms=Math.sqrt(pcm.reduce((sum,x)=>sum+x*x,0)/pcm.length);
+  const muted=thresholdDb!==''&&rms<10**(Number(thresholdDb)/20);
+  if(muted)pcm.fill(0);
+  return {rms,muted,speech:thresholdDb===''?rms>.007:!muted};
+}
 async function cameraBlock(s,n,uploaded=false){const capturedAt=performance.now(),frames=[],target=Math.ceil((n+1)*17*16000/24),start=Math.ceil(n*17*16000/24);
   for(let i=0;i<17;i++){await delay(Math.max(0,s.tick-performance.now()));if(current!==s)return;s.tick+=1000/24;
     const v=el('input');drawContained(s.ctx,v,v.videoWidth,v.videoHeight,s.capture.width,s.capture.height);frames.push(s.capture.toDataURL('image/jpeg',.76).split(',')[1]);
@@ -43,8 +49,10 @@ async function cameraBlock(s,n,uploaded=false){const capturedAt=performance.now(
   while(current===s && s.mic.length<target-start)await delay(4);
   if(current!==s)return;
   const pcm=Float32Array.from(s.mic.splice(0,target-start));
-  const rms=Math.sqrt(pcm.reduce((a,x)=>a+x*x,0)/pcm.length),speech=rms>.007;
-  return {frames,samples:pcm,speech,capturedAt,uploaded}}
+  const threshold=el('micNoiseGateDb').value,gate=gateMicAudio(pcm,threshold);
+  const level=gate.rms>0?(20*Math.log10(gate.rms)).toFixed(1):'−∞';
+  el('micInputLevel').textContent='输入 '+level+' dBFS · '+(threshold===''?'门限关闭':gate.muted?'已替换为静音':'通过门限');
+  return {frames,samples:pcm,speech:gate.speech,capturedAt,uploaded}}
 async function captureLive(s){
   for(let n=0;current===s;n++){
     if(n===1){
@@ -136,7 +144,7 @@ function paint(s){if(current!==s)return;let frame;while(s.frames.length&&s.frame
     }
   }requestAnimationFrame(()=>paint(s))}
 async function start(mode){if(current||fileJob)return;el('streams').hidden=false;el('fileResultBox').hidden=true;el('fileResult').pause();el('comparisonResult').pause();const s={mode,sent:0,received:0,creditThrough:0,resetGeneration:0,submitted:[],receivedAt:[],playWait:[],captureTimes:[],playEnd:0,mic:[],frames:[],chain:Promise.resolve()};current=s;controls();el('outHint').hidden=false;el('status').textContent='正在建立会话…';el('stats').textContent='等待首个音视频块';el('output').getContext('2d').clearRect(0,0,el('output').width,el('output').height);
-  try{const persona=personaPacket();s.audio=new AudioContext();await s.audio.resume();s.h264=await h264Supported();const v=el('input');v.controls=false;
+  try{if(mode==='live'&&!el('micNoiseGateDb').reportValidity())throw Error('静音门限须在 −80 到 0 dBFS 之间，或留空关闭');const persona=personaPacket();s.audio=new AudioContext();await s.audio.resume();s.h264=await h264Supported();const v=el('input');v.controls=false;
     if(mode==='live'){
       v.classList.add('live-mirror');
       const videoConstraints={facingMode:{ideal:'user'},frameRate:{ideal:24,max:30}};

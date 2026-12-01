@@ -17,3 +17,5 @@ details{margin-top:18px;background:#192328;border:1px solid #334047;border-radiu
 .fields .system-setting{grid-column:1/-1}.fields [hidden]{display:none}
 
 #input.live-mirror{transform:scaleX(-1)}
+
+.mic-gate{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.mic-gate input{width:90px;margin-left:8px;background:#172126;border:1px solid #415353;border-radius:6px;padding:5px;color:#edf4f0;font:inherit}.mic-gate small{flex-basis:100%}
