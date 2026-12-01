@@ -43,6 +43,12 @@ p.add_argument(
     default=2.0,
     help="Recent assistant bigram logit penalty; 0 disables",
 )
+p.add_argument(
+    "--intent-spoken-repetition-penalty",
+    type=float,
+    default=1.1,
+    help="Repetition penalty for recently spoken Assistant body tokens (default: %(default)s; 1.0 disables)",
+)
 p.add_argument("--precision", choices=("bf16", "fp8"), default="bf16")
 p.add_argument("--fp8-profiles", help="Profile path pattern containing {rank}")
 p.add_argument("--fa3-library", type=Path, help="Optional full-API FA3 shared library for FP8")
@@ -59,8 +65,18 @@ p.add_argument("--backend-port", type=int, default=8091)
 p.add_argument("--defer-clean", action=argparse.BooleanOptionalAction, default=True)
 p.add_argument("--joint-execution", action="store_true", help="Enable joint mode (requires --no-defer-clean)")
 p.add_argument("--decode-backend", choices=("native", "solarx"), default="solarx")
+p.add_argument("--reference-window-chunks", type=int, default=21, help="Window including current; 0 = no window")
 p.add_argument(
-    "--reference-window-chunks", type=int, default=14, help="Window including current; 0 uses only the token budget"
+    "--first-gen-ref-chunks",
+    type=int,
+    default=10,
+    help="Generated blocks whose clean Realization KV is never evicted (anchors); 0 disables",
+)
+p.add_argument(
+    "--kv-reset-chunks",
+    type=int,
+    default=20,
+    help="Every N-th block cuts the ordinary Realization history to the previous block; 0 disables",
 )
 p.add_argument("--alignment-python", type=Path)
 p.add_argument("--alignment-pythonpath", default="")
@@ -70,8 +86,14 @@ if a.joint_execution and a.defer_clean:
     p.error("--joint-execution requires --no-defer-clean")
 if a.clean_history_chunks is not None and (a.clean_history_chunks < 0 or a.joint_execution):
     p.error("--clean-history-chunks requires a nonnegative count and separate clean execution")
+if a.first_gen_ref_chunks < 0 or a.kv_reset_chunks < 0:
+    p.error("--first-gen-ref-chunks and --kv-reset-chunks must be nonnegative")
+if (a.first_gen_ref_chunks or a.kv_reset_chunks) and (a.joint_execution or a.clean_history_chunks is not None):
+    p.error("--joint-execution and --clean-history-chunks require --first-gen-ref-chunks 0 --kv-reset-chunks 0")
 if not 0 <= a.intent_output_repeat_penalty <= 10:
     p.error("--intent-output-repeat-penalty must be between 0 and 10")
+if not 1.0 <= a.intent_spoken_repetition_penalty < float("inf"):
+    p.error("--intent-spoken-repetition-penalty must be finite and at least 1.0")
 if a.precision == "fp8" and not (a.fp8_profiles or a.fp8_transformer):
     p.error("--precision fp8 requires --fp8-profiles")
 if a.fa3_library and not a.fp8_profiles:
@@ -200,6 +222,7 @@ session.update(
     realization_joint_execution=a.joint_execution,
     asr_overlap_previous_chunk=a.asr_overlap_previous_chunk,
     intent_output_repeat_penalty=a.intent_output_repeat_penalty,
+    intent_spoken_repetition_penalty=a.intent_spoken_repetition_penalty,
 )
 if a.realization_dcp:
     session["realization_num_inference_steps"] = dcp_steps
@@ -239,6 +262,7 @@ if a.reference_window_chunks:
     realization_config["reference_window_chunks"] = a.reference_window_chunks
 else:
     realization_config.pop("reference_window_chunks", None)
+realization_config.update(first_gen_ref_chunks=a.first_gen_ref_chunks, kv_reset_chunks=a.kv_reset_chunks)
 (runtime / "deploy.yaml").write_text(yaml.safe_dump(deployment, sort_keys=False))
 preset_path = runtime / "web" / "preset.json"
 preset = json.loads(preset_path.read_text())

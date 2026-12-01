@@ -7,6 +7,13 @@ from dataclasses import replace
 import torch
 
 
+def intent_position_fits(last_position, prompt_rows, reserved_output_rows, position_limit):
+    """Upper-bound the next block's absolute positions for unpruned Qwen3-VL."""
+    # Each new token advances the maximum MRoPE coordinate by at most one.
+    # A video grid can share coordinates, making this bound conservative.
+    return last_position + prompt_rows + reserved_output_rows < position_limit
+
+
 def scheduler_trim(session, prefix, count):
     end = prefix + count
     if not (0 < prefix < end <= session.num_prompt_tokens <= session.num_computed_tokens):

@@ -49,6 +49,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
     plugin_id = "duo"
     pipelined_input_limit = 3
     private_runtime_config_keys = frozenset({"reference", "adapter_path", "model", "assistant_description"})
+    _default_spoken_repetition_penalty = 1.1
 
     def __init__(self, encode_audio):
         self.data_plane = DuoDataPlane()
@@ -180,6 +181,11 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 penalty = self.options.get("intent_output_repeat_penalty", 0.0)
                 if not 0 <= penalty <= 10:
                     raise ValueError("intent_output_repeat_penalty must be between 0 and 10")
+                spoken_penalty = self.options.get(
+                    "intent_spoken_repetition_penalty", self._default_spoken_repetition_penalty
+                )
+                if not 1.0 <= spoken_penalty < float("inf"):
+                    raise ValueError("intent_spoken_repetition_penalty must be finite and at least 1.0")
                 from transformers import AutoProcessor, AutoTokenizer
 
                 self.tokenizer = await asyncio.to_thread(AutoTokenizer.from_pretrained, self.options["tokenizer"])
@@ -204,6 +210,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 if model_config is None:
                     raise DuplexRuntimeConfigError("Realization requires its Intent model configuration")
                 self.max_rows = model_config.max_model_len
+                self.intent_position_limit = model_config.hf_config.text_config.max_position_embeddings
                 self.eos = self.tokenizer.convert_tokens_to_ids("<|im_end|>")
                 period_ids = self.tokenizer.encode("。", add_special_tokens=False)
                 self._trailing_period_id = period_ids[0] if len(period_ids) == 1 else None
@@ -370,7 +377,9 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 system_message = message_file.read_text()
             trace("persona_applied", state, reference_shape=list(state.reference.shape))
         state.native_turns.clear()
+        state.recent_assistant_speech.clear()
         state.native_rope_shift = state.native_evicted = 0
+        state.intent_last_position = -1
         state.native_intent = runtime_config.get("native_intent", False)
         if state.native_intent and runtime_config.get("realization_conditioning") != "native_ntp":
             raise DuplexRuntimeConfigError("Native Intent requires native_ntp conditioning")
@@ -622,9 +631,18 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             fragment.prompt["prompt_token_ids"].append(wait_id)
             fragment.expected_token_ids.append(wait_id)
             trace("intent_opening_wait", state)
-        if os.environ.get("DUO_SEGMENT_H50") == "1":
-            state.connector.snapshot_rows = 0
         if state.native_intent:
+            from ..native_window import intent_position_fits
+
+            if not intent_position_fits(
+                state.intent_last_position,
+                len(fragment.expected_token_ids),
+                sampling_params.max_tokens,
+                self.intent_position_limit,
+            ):
+                raise DuplexRuntimeConfigError(
+                    "This call reached the Intent position limit. Start a new call to continue."
+                )
             prefix = len(state.serializer.prefix) - len(state.serializer.separator)
             drop = 0
             while (
@@ -649,6 +667,8 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 }
         if len(state.ledger) + len(fragment.expected_token_ids) + sampling_params.max_tokens > self.max_rows:
             raise DuplexRuntimeConfigError("Realization Intent context exhausted; no silent history rebuild")
+        if os.environ.get("DUO_SEGMENT_H50") == "1":
+            state.connector.snapshot_rows = 0
         if state.pending_tail_token is not None:
             meta = fragment.prompt.setdefault("model_intermediate_buffer", {}).setdefault("meta", {})
             meta["drop_computed_tail_token_id"] = state.pending_tail_token
@@ -667,10 +687,29 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 },
             }
             if penalty := self.options.get("intent_output_repeat_penalty", 0.0):
-                pairs = assistant_bigram_pairs(state.recent_assistant_tokens, self._repeat_punctuation_ids, set(ids))
+                pairs = assistant_bigram_pairs(
+                    state.recent_assistant_speech,
+                    self._repeat_punctuation_ids,
+                    set(ids),
+                    first_retained_block=state.native_evicted,
+                )
                 if pairs:
                     sampling_params.extra_args["realization_action"]["output_repeat"] = (penalty, pairs)
                     trace("intent_output_repeat_penalty", state, strength=penalty, bigrams=len(pairs))
+            spoken_penalty = self.options.get(
+                "intent_spoken_repetition_penalty", self._default_spoken_repetition_penalty
+            )
+            if spoken_penalty > 1.0:
+                seen = {
+                    token
+                    for block, speech in state.recent_assistant_speech
+                    if block >= state.native_evicted
+                    for token in speech
+                }
+                eligible = sorted(seen - self._repeat_punctuation_ids - set(ids))
+                if eligible:
+                    sampling_params.extra_args["realization_action"]["spoken_repetition"] = (spoken_penalty, eligible)
+                    trace("intent_spoken_repetition_penalty", state, factor=spoken_penalty, tokens=len(eligible))
         else:
             sampling_params.extra_args = {
                 k: v for k, v in (sampling_params.extra_args or {}).items() if k != "realization_action"
@@ -846,11 +885,15 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 expected = expected[:-1]
                 state.connector.drop_tail()
                 trace("intent_trailing_period_removed", state, removed_token_id=state.pending_tail_token)
-            if self.options.get("intent_output_repeat_penalty", 0.0):
-                state.recent_assistant_tokens.append(
-                    tuple(token for token in body_ids if token not in self._repeat_special_ids)
-                )
+            if (
+                self.options.get("intent_output_repeat_penalty", 0.0)
+                or self.options.get("intent_spoken_repetition_penalty", self._default_spoken_repetition_penalty) > 1.0
+            ):
+                speech = tuple(token for token in body_ids if token not in self._repeat_special_ids)
+                if any(token not in self._repeat_punctuation_ids for token in speech):
+                    state.recent_assistant_speech.append((state.next_block, speech))
             body = state.connector.select(range(start, len(expected)), body_ids)
+            state.intent_last_position = int(body.positions[-1].max())
             if state.serializer.bootstrap_offset is not None:
                 # Reference v2 block 0 is the executed bootstrap <wait>. User
                 # observation k conditions plan k+1; overlap its Intent execution.
@@ -912,6 +955,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 noise_seed=seed,
                 intent_backend="vllm",
                 intent_input_tokens=len(state.ledger),
+                intent_last_position=state.intent_last_position,
                 evicted_chunks=state.native_evicted,
             )
             state.schedule.complete("intent", state.next_block)

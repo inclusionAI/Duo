@@ -57,6 +57,8 @@ stages:
     - DuoIntentForConditionalGeneration
     text_config:
       vocab_size: 151681
+      # Intent keeps absolute MRoPE positions when its 32K KV window slides.
+      max_position_embeddings: 1048576
     duo_forbidden_token_ids:
     - 151643
     - 151644
@@ -127,7 +129,9 @@ stages:
       joint_early_clean_ack: false
       prefix_capacity: 0
       use_cuda_graph: true
-      kv_token_budget: 65536
+      first_gen_ref_chunks: 10
+      kv_reset_chunks: 20
+      reference_window_chunks: 21
       adapter_modules:
       - attn.to_q
       - attn.to_k

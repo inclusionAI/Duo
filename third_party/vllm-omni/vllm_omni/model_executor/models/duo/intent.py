@@ -137,6 +137,7 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
         configs = [v.get("realization_action") for v in sampling_extra_args]
         self._realization_action_rows = None
         self._realization_repeat_rows = None
+        self._realization_spoken_repeat_rows = None
         if any(c is not None for c in configs):
             ends = num_scheduled_tokens.cumsum()
             self._realization_action_rows = (
@@ -152,18 +153,28 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
                 ),
             )
             pairs, penalties = [], []
+            targets, factors = [], []
             for row, (done, size, config) in enumerate(zip(num_computed_tokens, num_scheduled_tokens, configs)):
-                if not config or "output_repeat" not in config:
+                if config is None:
                     continue
-                if not 1 < int(done + size) - config["start"] < config["limit"]:
-                    continue
-                penalty, bigrams = config["output_repeat"]
-                pairs.extend((row, prefix, target) for prefix, target in bigrams)
-                penalties.extend([penalty] * len(bigrams))
+                count = int(done + size) - config["start"]
+                if 1 < count < config["limit"] and "output_repeat" in config:
+                    penalty, bigrams = config["output_repeat"]
+                    pairs.extend((row, prefix, target) for prefix, target in bigrams)
+                    penalties.extend([penalty] * len(bigrams))
+                if 0 < count < config["limit"] and "spoken_repetition" in config:
+                    factor, eligible = config["spoken_repetition"]
+                    targets.extend((row, token) for token in eligible)
+                    factors.extend([factor] * len(eligible))
             if pairs:
                 self._realization_repeat_rows = (
                     torch.tensor(pairs, device=input_ids_buffer.device),
                     torch.tensor(penalties, dtype=torch.float32, device=input_ids_buffer.device),
+                )
+            if targets:
+                self._realization_spoken_repeat_rows = (
+                    torch.tensor(targets, device=input_ids_buffer.device),
+                    torch.tensor(factors, dtype=torch.float32, device=input_ids_buffer.device),
                 )
         return input_ids, positions
 
@@ -187,6 +198,10 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
                 from .token_mask import apply_assistant_bigram_penalty
 
                 apply_assistant_bigram_penalty(logits, action[0], *self._realization_repeat_rows)
+            if self._realization_spoken_repeat_rows is not None:
+                from .token_mask import apply_spoken_repetition_penalty
+
+                apply_spoken_repetition_penalty(logits, *action, *self._realization_spoken_repeat_rows)
         return logits
 
     def forward(

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
 """CPU checks of prepared Realization FA3 configuration and launcher isolation."""
 
+import json
 import os
 import subprocess
 import sys
@@ -81,3 +82,14 @@ def test_fa3_library_validation(tmp_path, inputs, precision, library_kind):
     assert result.returncode != 0
     assert "--fa3-library" in result.stderr
     assert not (tmp_path / "runtime").exists()
+
+
+@pytest.mark.parametrize("override,expected", [(None, 1.1), ("1.0", 1.0)])
+def test_prepared_intent_spoken_repetition_penalty(tmp_path, inputs, override, expected):
+    args, _ = inputs
+    runtime = tmp_path / "runtime"
+    cmd = [sys.executable, str(PREPARE), "--runtime-dir", str(runtime), *args]
+    if override is not None:
+        cmd += ["--intent-spoken-repetition-penalty", override]
+    subprocess.run(cmd, check=True, capture_output=True, text=True)
+    assert json.loads((runtime / "session.json").read_text())["intent_spoken_repetition_penalty"] == expected

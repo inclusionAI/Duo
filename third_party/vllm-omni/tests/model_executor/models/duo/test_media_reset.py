@@ -39,7 +39,7 @@ def test_reset_waits_for_clean_and_failed_prefill_keeps_previous_cache():
     old, empty, replacement = object(), object(), SimpleNamespace(length=9)
     released = []
     pool = SimpleNamespace(empty=lambda: empty, release=released.append)
-    pipeline = SimpleNamespace(_pool=lambda: pool)
+    pipeline = SimpleNamespace(_pool=lambda: pool, options={"first_gen_ref_chunks": 0})
     condition = SimpleNamespace(block=19, prefix=object())
     session = SimpleNamespace(
         active="unfinished", next_block=19, cache=old, history_costs=[(18, 100)], budget_shared_rows=3
@@ -60,6 +60,27 @@ def test_reset_waits_for_clean_and_failed_prefill_keeps_previous_cache():
     pipeline._commit_eager = lambda prefix, cache: replacement
     DuoPipeline._reset_media_history(pipeline, condition, session)
     assert released == [old] and session.cache is replacement
+    assert session.next_block == 19 and session.history_costs == [] and session.budget_shared_rows == 9
+
+
+def test_reset_keeps_anchor_blocks_and_discards_ordinary_history():
+    prior, retained = object(), SimpleNamespace(length=9)
+    calls = []
+
+    def evict(cache, first_block, *, keep):
+        calls.append((cache, first_block, tuple(keep)))
+        return retained
+
+    pool = SimpleNamespace(evict=evict)
+    pipeline = SimpleNamespace(_pool=lambda: pool, options={"first_gen_ref_chunks": 2})
+    pipeline._evict = DuoPipeline._evict.__get__(pipeline)
+    condition = SimpleNamespace(block=19)
+    session = SimpleNamespace(active=None, next_block=19, cache=prior, history_costs=[(18, 100)], budget_shared_rows=3)
+
+    DuoPipeline._reset_media_history(pipeline, condition, session)
+
+    assert calls == [(prior, 19, (0, 1))]
+    assert session.cache is retained
     assert session.next_block == 19 and session.history_costs == [] and session.budget_shared_rows == 9
 
 

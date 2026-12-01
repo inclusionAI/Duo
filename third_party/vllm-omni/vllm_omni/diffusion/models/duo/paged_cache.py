@@ -216,13 +216,14 @@ class RealizationPagedCachePool:
         tx.pending = False
         self._pending = None
 
-    def evict(self, cache, first_block):
+    def evict(self, cache, first_block, keep=()):
+        """Drop clean blocks before first_block, except those in keep (anchors stay at their positions)."""
         self.validate(cache)
         if self._pending is not None and self._pending.prior.lease is cache.lease:
             raise RuntimeError("Cannot evict a cache with a pending transaction")
         kept, cursor = [], 0
         for span in cache.spans:
-            if span.group.kind == "clean" and span.group.block < first_block:
+            if span.group.kind == "clean" and span.group.block < first_block and span.group.block not in keep:
                 self.native.free_blocks([self.native.blocks[b] for b in span.block_ids])
             else:
                 n = span.group.end - span.group.start

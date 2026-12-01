@@ -46,6 +46,8 @@ stages:
     - DuoIntentForConditionalGeneration
     text_config:
       vocab_size: 151685
+      # Intent keeps absolute MRoPE positions when its 32K KV window slides.
+      max_position_embeddings: 1048576
     duo_forbidden_token_ids:
     - 151643
     - 151644
@@ -103,6 +105,9 @@ stages:
       page_size: 32
       # KV context includes fixed prefix, retained history and current query.
       kv_token_budget: 65536
+      # Joint execution evicts history itself; anchored KV reset needs separate clean execution.
+      first_gen_ref_chunks: 0
+      kv_reset_chunks: 0
       max_graphs: 8
       max_sessions: 1
       sampling_stage: dmd

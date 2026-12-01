@@ -139,7 +139,14 @@ execution is a separate optional path: add `--no-defer-clean --joint-execution`
 to select it. The default template does not enable joint execution.
 `--decode-backend native` selects the native codec instead of SolarX.
 `--reference-window-chunks` sets the Realization reference window, including the
-current block; zero uses the token budget alone. See `--help` for all options.
+current block (default 21); zero disables the window. See `--help` for all options.
+
+Realization uses an anchored KV reset by default: the clean KV of the first
+`--first-gen-ref-chunks` (10) generated blocks is never evicted, and every
+`--kv-reset-chunks` (20) blocks the ordinary history is cut to the previous
+block. A media reset drops only the ordinary history; the anchors stay. Set
+both options to 0 to disable it; joint execution and `--clean-history-chunks`
+require that.
 
 `--clean-history-chunks 2` lets the Realization clean pass read the shared prefix,
 the current block and at most two earlier AV blocks. Zero excludes all
@@ -147,12 +154,22 @@ earlier AV blocks. This does not shorten denoising history or reset the
 codec. Omit the option to use the original clean history policy. A bounded
 clean window requires separate clean execution.
 
+Intent retains a 32,768-token KV window in the app deployment. Its absolute
+multimodal RoPE positions continue advancing as old blocks leave that window.
+The Duo templates reserve 1,048,576 positions for this coordinate range.
+Before the next block would exceed the position table, the service ends the
+call with a message to start a new call.
+
 Live ASR includes the previous adjacent input chunk by default and submits
 only the new text after trimming matching overlap. Disable overlap with
-`--no-asr-overlap-previous-chunk`. The assistant's recent bigrams receive
-a logit penalty of 2.0 by default; set
-`--intent-output-repeat-penalty 0` to disable it. The normal Intent sliding
-window remains in use. The demo removes a standalone final Chinese full stop
+`--no-asr-overlap-previous-chunk`. Intent applies a default logit penalty of
+2.0 to eligible bigrams from the last 24 speaking chunks still in its KV window.
+Wait chunks do not consume a slot, and bigrams never cross a wait boundary.
+Set `--intent-output-repeat-penalty 0` to disable the penalty.
+Intent also applies a repetition factor of 1.1 to eligible recently spoken
+Assistant tokens. Set `--intent-spoken-repetition-penalty 1.0` to disable this
+token-level penalty.
+The demo removes a standalone final Chinese full stop
 after Intent finishes the chunk and updates the cached history before the next
 prefill. Set `"strip_trailing_period": false` in the session JSON to keep it.
 

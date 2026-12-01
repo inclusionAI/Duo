@@ -49,7 +49,11 @@ PyTorch, and GPU environment.
 
 Realization media history and Intent context are bounded by their configured windows and
 KV capacity. The Realization reference/shared prefix is retained while old media blocks
-are evicted. Intent retains its system prefix and evicts complete chunks within
+are evicted. By default (`first_gen_ref_chunks: 10`, `kv_reset_chunks: 20`) the clean KV of
+the first 10 generated blocks is also retained as anchors, including across media resets,
+and every 20th block cuts the remaining history to the previous block; set both to 0 to
+disable this (required for joint execution, `clean_history_chunks` and token budgets).
+Intent retains its system prefix and evicts complete chunks within
 its configured window. Increasing a length setting alone does not establish
 indefinite conversation or full-window quality. The example is intended for
 one active session per replica.

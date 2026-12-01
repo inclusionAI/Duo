@@ -49,7 +49,7 @@ class DuoSessionState(DefaultDuplexModelSessionState):
     sampled_rows: int = 0
     pending_tail_token: int | None = None
     current_text: str = ""
-    recent_assistant_tokens: deque[tuple[int, ...]] = field(default_factory=lambda: deque(maxlen=24))
+    recent_assistant_speech: deque[tuple[int, tuple[int, ...]]] = field(default_factory=lambda: deque(maxlen=24))
     first_utterance_seen: bool = False
     first_utterance_complete: bool = False
     waiting_for_user: bool = False
@@ -63,6 +63,7 @@ class DuoSessionState(DefaultDuplexModelSessionState):
     native_intent: bool = False
     native_turns: list[int] = field(default_factory=list)
     native_rope_shift: int = 0
+    intent_last_position: int = -1
     native_evicted: int = 0
     realization_conditioning: str = "training_prefix"
     session_id: str | None = None
@@ -97,7 +98,7 @@ class DuoSessionState(DefaultDuplexModelSessionState):
         self.pending_tail_token = None
         self.asr_previous_audio = None
         self.asr_previous_result = None
-        self.recent_assistant_tokens.clear()
+        self.recent_assistant_speech.clear()
         self.ledger.clear()
         self.expected.clear()
         self.busy = False

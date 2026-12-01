@@ -140,6 +140,26 @@ class DuoPipeline(nn.Module):
                 raise ValueError("Realization kv_token_budget must be an integer >=128")
             if budget is not None:
                 raise ValueError("Choose kv_token_budget or training_token_budget")
+        # Anchors retain the clean KV of the first first_gen_ref_chunks generated blocks.
+        # Every kv_reset_chunks blocks, trim ordinary history to the previous block.
+        for name, default in (("first_gen_ref_chunks", 10), ("kv_reset_chunks", 20)):
+            self.options.setdefault(name, default)
+            if type(self.options[name]) is not int or self.options[name] < 0:
+                raise ValueError(f"Realization {name} must be a nonnegative integer")
+        if self.options["first_gen_ref_chunks"] or self.options["kv_reset_chunks"]:
+            if self.options["joint_execution"]:
+                raise ValueError(
+                    "Anchored KV reset requires separate clean execution; "
+                    "set first_gen_ref_chunks and kv_reset_chunks to 0 for joint execution"
+                )
+            if clean_history is not None:
+                raise ValueError("Anchored KV reset cannot be combined with clean_history_chunks")
+            if budget is not None or kv_budget is not None:
+                raise ValueError(
+                    "Anchored KV reset bounds history itself; remove kv_token_budget/training_token_budget"
+                )
+            if self.options["kv_reset_chunks"] >= self.options.get("history_blocks", 36):
+                raise ValueError("Realization history_blocks must exceed kv_reset_chunks")
         if self.options.get("session_idle_seconds", 300) <= 0:
             raise ValueError("Realization idle timeout must be positive")
         transformer_quant_config = resolve_component_quant_config(
@@ -285,16 +305,24 @@ class DuoPipeline(nn.Module):
         if session.active is not None or session.next_block != condition.block:
             raise RuntimeError("Media reset requires a completed clean boundary")
         pool = self._pool()
-        empty = pool.empty()
-        try:
-            replacement = self._commit_eager(condition.prefix, empty)
-        except Exception:
-            pool.release(empty)
-            raise
-        pool.release(session.cache)
-        session.cache = replacement
+        if self.options["first_gen_ref_chunks"]:
+            # Anchors survive a media reset: drop only the ordinary history. The reference/shared
+            # prefix is the session's own and is kept as computed.
+            session.cache = self._evict(pool, session.cache, condition.block)
+        else:
+            empty = pool.empty()
+            try:
+                replacement = self._commit_eager(condition.prefix, empty)
+            except Exception:
+                pool.release(empty)
+                raise
+            pool.release(session.cache)
+            session.cache = replacement
         session.history_costs.clear()
         session.budget_shared_rows = session.cache.length
+
+    def _evict(self, pool, cache, first_block):
+        return pool.evict(cache, first_block, keep=range(self.options["first_gen_ref_chunks"]))
 
     def _pool(self):
         if self.pool is None:
@@ -456,6 +484,24 @@ class DuoPipeline(nn.Module):
                         self.options["kv_token_budget"],
                         text_rows=max(128, len(c.sequence.text_indices)),
                     )
+                anchors = self.options["first_gen_ref_chunks"]
+                if anchors:
+                    # Pinned anchors are outside every history bound: check the worst case fits up front
+                    # instead of failing mid-conversation (anchors + longest ordinary history + current).
+                    window_chunks = self.options.get("reference_window_chunks")
+                    bounds = (self.options["kv_reset_chunks"], window_chunks and window_chunks - 1, window - 1)
+                    ordinary = min((b for b in bounds if b), default=0)
+                    video_rows, audio_rows = c.sequence.video.shape[1], c.sequence.audio.shape[1]
+                    rows = cache.length + (anchors + ordinary + 1) * (video_rows + audio_rows)
+                    rows += max(128, len(c.sequence.text_indices))
+                    page = pool.page_size
+                    pages = sum(len(s.block_ids) for s in cache.spans) + (anchors + ordinary + 2) * (
+                        -(-video_rows // page) + -(-audio_rows // page)
+                    )
+                    if rows > self.options.get("kv_capacity", 32768) or pages > self.options.get("num_blocks", 512):
+                        raise ValueError(
+                            f"Anchored Realization history needs kv_capacity >= {rows} and num_blocks >= {pages}"
+                        )
                 session = _Session(
                     c.fence,
                     0,
@@ -489,9 +535,13 @@ class DuoPipeline(nn.Module):
             raise ValueError("Duplicate/out-of-order Realization block or stale fence")
         if c.reset_media_cache and c.block:
             self._reset_media_history(c, session)
+        reset = self.options["kv_reset_chunks"]
+        if reset and c.block and c.block % reset == 0:
+            # Retain the previous block and the anchors at their original positions.
+            session.cache = self._evict(pool, session.cache, c.block - 1)
         if self.options.get("reference_window_chunks") is not None:
             first = max(0, c.block + 1 - self.options["reference_window_chunks"])
-            session.cache = pool.evict(session.cache, first)
+            session.cache = self._evict(pool, session.cache, first)
 
         budget = self.options.get("training_token_budget")
         state.extra["realization_text_valid_rows"] = raw_sequence.text_indices.numel()
@@ -815,7 +865,7 @@ class DuoPipeline(nn.Module):
                             session.history_costs.append((c.block, state.extra["realization_block_training_cost"]))
                         else:
                             window = session.history_blocks
-                            session.cache = pool.evict(session.cache, c.block - window + 1)
+                            session.cache = self._evict(pool, session.cache, c.block - window + 1)
                         state.extra["realization_ack"] = True
                     outputs[state.request_id] = torch.cat((video.flatten(), audio.flatten())).view(1, -1)
                 except Exception:
@@ -1043,6 +1093,8 @@ def output_metadata(self, state, c):
         "clean_history_chunks": self.options.get("clean_history_chunks"),
         "kv_token_budget": self.options.get("kv_token_budget"),
         "training_token_budget": self.options.get("training_token_budget"),
+        "first_gen_ref_chunks": self.options["first_gen_ref_chunks"],
+        "kv_reset_chunks": self.options["kv_reset_chunks"],
         "training_equivalent_rows": state.extra.get("realization_training_equivalent_rows"),
         "tp": self.od_config.parallel_config.tensor_parallel_size,
         "attention_versions": sorted(

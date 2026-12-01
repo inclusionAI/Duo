@@ -166,6 +166,8 @@ def main():
             kv_capacity=args.kv_capacity,
             max_graphs=4,
             history_blocks=42,
+            first_gen_ref_chunks=0,  # calibration keeps its fixed 42-block history
+            kv_reset_chunks=0,
             max_sessions=1,
             prefix_capacity=0,
             compact_padding=True,

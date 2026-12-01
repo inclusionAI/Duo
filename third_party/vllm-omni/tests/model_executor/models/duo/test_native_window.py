@@ -6,9 +6,22 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from vllm_omni.model_executor.models.duo.native_window import move_rows, scheduler_trim
+from vllm_omni.model_executor.models.duo.native_window import intent_position_fits, move_rows, scheduler_trim
 
 pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
+
+
+def test_absolute_intent_positions_outlive_the_kv_window():
+    # A sliding 32K KV cache can hold a turn with absolute positions above 262K.
+    assert not intent_position_fits(262_062, 120, 129, 262_144)
+    assert intent_position_fits(262_062, 120, 129, 1_048_576)
+
+
+def test_absolute_intent_position_limit_includes_the_prompt_and_reserved_output():
+    limit = 1_048_576
+    assert intent_position_fits(-1, 120, 129, limit)
+    assert intent_position_fits(limit - 250, 120, 129, limit)
+    assert not intent_position_fits(limit - 249, 120, 129, limit)
 
 
 def test_whole_turn_cut_across_permuted_pages():

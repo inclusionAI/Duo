@@ -47,15 +47,17 @@ def normalize_action_logits(logits, last_tokens, config):
     logits[rows, chosen] = torch.where(forced, 0.0, logits[rows, chosen])
 
 
-def assistant_bigram_pairs(blocks, punctuation_ids, user_ids):
-    """Collect neighboring assistant tokens without crossing silent blocks."""
+def assistant_bigram_pairs(blocks, punctuation_ids, user_ids, *, first_retained_block=0):
+    """Collect recent speech bigrams within the live context without bridging pauses."""
     pairs = set()
-    previous = ()
-    for tokens in blocks:
-        if previous and tokens:
+    previous_block, previous = -2, ()
+    for block, tokens in blocks:
+        if block < first_retained_block:
+            continue
+        if previous and block == previous_block + 1:
             pairs.add((previous[-1], tokens[0]))
         pairs.update(zip(tokens, tokens[1:]))
-        previous = tokens
+        previous_block, previous = block, tokens
     return sorted(
         (prefix, token)
         for prefix, token in pairs
@@ -68,3 +70,14 @@ def apply_assistant_bigram_penalty(logits, last_tokens, pairs, penalties):
     rows, prefixes, targets = pairs.unbind(-1)
     amounts = penalties * (last_tokens[rows] == prefixes)
     logits.index_put_((rows, targets), -amounts.to(logits.dtype), accumulate=True)
+
+
+def apply_spoken_repetition_penalty(logits, last_tokens, config, targets, factors):
+    """Apply a sign-aware repetition penalty to recent Assistant speech candidates."""
+    import torch
+
+    rows, tokens = targets.unbind(-1)
+    wait = config[:, 2]
+    scores = logits[rows, tokens].float()
+    adjusted = torch.where(scores < 0, scores * factors, scores / factors)
+    logits[rows, tokens] = torch.where(last_tokens[rows] == wait[rows], scores, adjusted).to(logits.dtype)
