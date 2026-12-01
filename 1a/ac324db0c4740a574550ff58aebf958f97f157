@@ -1,0 +1,27 @@
+docs/deployment.md
+  s_b197d8e6186a4d::t_48ab50bfa2e4fe 212-213,221-226,231-234
+third_party/vllm-omni/apps/duo/README.md
+  s_b197d8e6186a4d::t_920028b5167b39 58-66
+third_party/vllm-omni/apps/duo/web/app.js
+  s_b197d8e6186a4d::t_3008e509191e9e 39-44,52-55,147
+third_party/vllm-omni/apps/duo/web/index.html
+  s_b197d8e6186a4d::t_c9ca8370cc73d1 2,11,31
+third_party/vllm-omni/apps/duo/web/style.css
+  s_b197d8e6186a4d::t_7107419a58c317 20-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "1aac324db0c4740a574550ff58aebf958f97f157",
+  "prompts": {},
+  "sessions": {
+    "s_b197d8e6186a4d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a062-b335-7292-9c5c-f5267f5db7b8",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Grason-Lu <luguoshan.lgs@antgroup.com>"
+    }
+  }
+}
