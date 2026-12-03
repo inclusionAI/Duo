@@ -178,9 +178,9 @@ Set `--intent-output-repeat-penalty 0` to disable the penalty.
 Intent also applies a repetition factor of 1.1 to eligible recently spoken
 Assistant tokens. Set `--intent-spoken-repetition-penalty 1.0` to disable this
 token-level penalty.
-The demo removes a standalone final Chinese full stop
-after Intent finishes the chunk and updates the cached history before the next
-prefill. Set `"strip_trailing_period": false` in the session JSON to keep it.
+The demo keeps the final Chinese full stop in the chunk and Intent history.
+Set `"strip_trailing_period": true` in the session JSON to remove a standalone
+final Chinese full stop before committing the chunk to history.
 
 An optional `--sample-dir` supplies operator-owned sample input. It must contain
 `input_manifest.json` with `blocks` and `speech_blocks`, JPEG frames in
