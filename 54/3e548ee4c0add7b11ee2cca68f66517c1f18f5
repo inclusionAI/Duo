@@ -1,0 +1,21 @@
+third_party/vllm-omni/apps/duo/README.md
+  s_b197d8e6186a4d::t_39ea97e5d3f126 181-183
+third_party/vllm-omni/apps/duo/session.template.json
+  s_b197d8e6186a4d::t_4818b8068cbbbb 19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "543e548ee4c0add7b11ee2cca68f66517c1f18f5",
+  "prompts": {},
+  "sessions": {
+    "s_b197d8e6186a4d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a062-b335-7292-9c5c-f5267f5db7b8",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Grason-Lu <luguoshan.lgs@antgroup.com>"
+    }
+  }
+}
