@@ -16,10 +16,14 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from engine_events import receive_and_ack
 from recording import Recordings
 from session_setup import prepare_persona
+from speaker_gate import SpeakerGate, SpeakerModels, enroll
 
 ROOT = Path(__file__).resolve().parent
 SAMPLE = Path(os.environ["DUO_SAMPLE_DIR"]) if os.environ.get("DUO_SAMPLE_DIR") else None
 ENGINE = os.environ.get("DUO_ENGINE_URL", "http://127.0.0.1:8091")
+speaker_models = None
+if os.environ.get("DUO_CAM_MODEL"):
+    speaker_models = SpeakerModels(os.environ["DUO_CAM_MODEL"], os.environ["DUO_VAD_MODEL"])
 manifest, frames, pcm = None, [], None
 if SAMPLE is not None:
     manifest = json.loads((SAMPLE / "input_manifest.json").read_text())
@@ -105,6 +109,7 @@ async def status(request):
     return web.json_response(
         dict(
             ready=ready,
+            speaker_gate=speaker_models is not None,
             busy=active and ready,
             blocks=manifest["blocks"] if manifest else 0,
             sample_available=manifest is not None,
@@ -160,6 +165,19 @@ async def socket(request):
     credits = None
     try:
         await ws.prepare(request)
+        gate = None
+        mode = request.query.get("speaker", "raw")
+        if mode != "raw":
+            if speaker_models is None or mode not in ("enroll", "auto"):
+                raise ValueError("当前服务不支持所选主讲模式")
+            profile = None
+            if mode == "enroll":
+                msg = await ws.receive(timeout=12)
+                if msg.type != WSMsgType.BINARY:
+                    raise ValueError("请先录制主讲人的声音")
+                profile = await asyncio.to_thread(enroll, speaker_models, msg.data)
+                del msg
+            gate = SpeakerGate(speaker_models, profile)
         recording = recordings.create()
         notice = dict(type="demo.recording", id=recording.id)
         if request.query.get("credits") == "1":
@@ -193,6 +211,18 @@ async def socket(request):
                         if msg.type == WSMsgType.TEXT:
                             packet = json.loads(msg.data)
                             typ = packet.get("type")
+                            if gate and typ == "input_audio_buffer.append" and packet.get("audio"):
+                                allowed = await asyncio.to_thread(gate.accept, packet)
+                                await ws.send_json(
+                                    dict(
+                                        type="cam.decision",
+                                        allowed=allowed,
+                                        locked=gate.profile is not None,
+                                        expired=gate.blocks >= 14,
+                                    )
+                                )
+                                if not allowed:
+                                    continue
                             if typ in ("input_audio_buffer.append", "input_audio_buffer.commit", "demo.record_audio"):
                                 recording.put("input", packet, len(msg.data))
                             if typ == "demo.record_audio":
