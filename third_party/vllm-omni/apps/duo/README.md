@@ -64,6 +64,55 @@ before submission. The page shows the measured input level and whether the
 block was muted. Uploaded videos and sample playback keep their own audio
 processing.
 
+### Optional CAM++ speaker gate
+
+The web gateway can check each 17/24 s microphone block on CPU before Duo's
+streaming ASR. Accepted blocks retain their original audio. Rejected blocks
+keep their video and commit, with no audio sent to ASR or the call recording.
+Voices overlapping within an accepted block can still be heard. This feature
+does not authenticate users.
+
+Install the optional dependencies in the **web** environment. Use matching
+CPU builds of torch and torchaudio. Save both models outside the checkout
+and export their paths in the shell that starts the prepared runtime.
+
+```bash
+/path/to/web/bin/python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+/path/to/web/bin/python -m pip install onnxruntime
+mkdir -p "$HOME/duo-speaker-models"
+export DUO_CAM_MODEL="$HOME/duo-speaker-models/campplus.onnx"
+export DUO_VAD_MODEL="$HOME/duo-speaker-models/silero_vad.onnx"
+curl -fL https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx -o "$DUO_CAM_MODEL"
+curl -fL https://huggingface.co/istupakov/silero-vad-onnx/resolve/8b14476858ef240c50b3884bb38cc67290c1cc70/silero_vad.onnx -o "$DUO_VAD_MODEL"
+sha256sum -c <<EOF
+e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25  $DUO_CAM_MODEL
+1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3  $DUO_VAD_MODEL
+EOF
+```
+
+After both checks pass, start the gateway as described under Run. Use HTTPS
+or localhost for microphone access. Choose a mode before each live call.
+
+- **预注册** (default when configured) records the current caller for five
+  seconds before connecting to Duo. Speak alone for at least two seconds.
+  Invalid audio requires a new attempt. The gateway consumes this first
+  binary message in memory before starting the recorder. Each call needs
+  a new recording. The reference and embedding are never saved.
+- **免注册** uses Silero speech detection while learning from the call.
+  Speak first for about five seconds. At blocks 7–14, at least three 0.8 s
+  voiced segments must agree. With multiple clusters, wait until block 10
+  and require a 60% majority including the last four segments. Without a
+  lock by block 14, continue with speech detection alone. Other speakers
+  may pass before lock. Normal call recording applies from the start.
+- **原始收音** uses the original adjustable browser threshold. This is the
+  only path when the gateway starts without `DUO_CAM_MODEL`.
+
+Both CAM++ modes bypass the browser threshold. After enrollment the cosine
+threshold is 0.29, with a 0.28 hold for up to three weak blocks. A drop over
+0.30 after two scores of at least 0.60 closes the gate. The minimum RMS is
+0.006. Run `PYTHONPATH=web python -m unittest discover -s tests` from
+`apps/duo` to check the policy without model downloads or recordings.
+
 ## Prepare a Reference Latent
 
 Place a portrait named `portrait.jpg` in an operator-owned directory, sized for

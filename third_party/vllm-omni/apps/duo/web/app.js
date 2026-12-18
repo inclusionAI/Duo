@@ -24,16 +24,58 @@ const field=el('generationSeed');
 if(!field.validity.valid)throw Error('生成种子必须是 0 到 4294967295 的整数');
 if(field.value!=='')p.seed=Number(field.value);
 return p}
+function speakerMode(){
+  return el('speakerControls').hidden ? 'raw' : el('speakerMode').value;
+}
+function showSpeakerMode(){
+  const mode=speakerMode();
+  el('rawGate').style.display=mode==='raw'?'':'none';
+  el('speakerStatus').textContent={
+    enroll:'开始后请单独说话 5 秒，至少说满 2 秒。注册音频仅用于本次通话，不保存。',
+    auto:'开场请主讲人先说约 5 秒。锁定前其他人的语音也会送入识别。',
+    raw:'使用原始麦克风门限，不校验主讲人。'
+  }[mode];
+}
+el('speakerMode').onchange=showSpeakerMode;
+
+async function recordSpeaker(s,mic){
+  const samples=new Float32Array(5*16000);
+  let offset=0;
+  mic.port.onmessage=({data})=>{
+    const part=data.subarray(0,samples.length-offset);
+    samples.set(part,offset);
+    offset+=part.length;
+  };
+  const deadline=performance.now()+12000;
+  try{
+    while(offset<samples.length){
+      if(current!==s)return;
+      if(performance.now()>deadline)throw Error('未收到足够的麦克风音频，请检查设备后重试');
+      el('speakerStatus').textContent='请主讲人单独说话 · 录音剩余 '+Math.ceil((samples.length-offset)/16000)+' 秒';
+      await delay(50);
+    }
+    el('speakerStatus').textContent='正在校验本次录音…';
+    return samples;
+  }finally{mic.port.onmessage=null}
+}
+
 function controls(){const busy=!!current||!!fileJob;
+el('speakerMode').disabled=busy;
 el('editor').disabled=busy;el('inputVideo').disabled=el('tailSeconds').disabled=busy;
 el('live').disabled=busy||!available||!Object.keys(presets).length;
 el('sample').disabled=busy||!available||!sampleAvailable||!Object.keys(presets).length;
 el('inferFile').disabled=busy||!available||!Object.keys(presets).length||!el('inputVideo').files.length;
 el('stop').disabled=!busy;
 el('resetMedia').disabled=!mediaResetAvailable||(current?(!current.received||!!current.resetInProgress):!(fileJob&&fileJob.phase==='generating'&&fileJob.completed>0&&(!fileJob.resetTarget||fileJob.resetApplied>=fileJob.resetTarget)));}
-async function health(){if(current||fileJob)return;try{const s=await(await fetch('./status',{cache:'no-store'})).json();if(current||fileJob)return;mediaResetAvailable=!!s.media_reset_supported;sampleAvailable=!!s.sample_available;available=s.ready&&!s.busy;el('status').textContent=s.busy?'已有会话进行中':s.ready?'服务就绪':'模型准备中…'}catch{available=false;if(!current)el('status').textContent='服务连接中…'}controls()}
+async function health(){if(current||fileJob)return;try{const s=await(await fetch('./status',{cache:'no-store'})).json();if(current||fileJob)return;
+  const hideModes=!s.speaker_gate;
+  if(el('speakerControls').hidden!==hideModes){
+    el('speakerControls').hidden=hideModes;
+    showSpeakerMode();
+  }
+mediaResetAvailable=!!s.media_reset_supported;sampleAvailable=!!s.sample_available;available=s.ready&&!s.busy;el('status').textContent=s.busy?'已有会话进行中':s.ready?'服务就绪':'模型准备中…'}catch{available=false;if(!current)el('status').textContent='服务连接中…'}controls()}
 function send(s,obj){if(current===s&&s.ws?.readyState===1)s.ws.send(JSON.stringify(obj))}
-function end(s,message){if(current!==s)return;send(s,{type:'session.close'});current=null;clearInterval(s.firstFrameTimer);if(s.decoder&&s.decoder.state!=='closed')s.decoder.close();for(const frame of s.frames)frame.img.close?.();s.ws?.close();s.creditSocket?.close();s.stream?.getTracks().forEach(t=>t.stop());s.audio?.close().catch(()=>{});s.inputAudio?.close().catch(()=>{});const v=el('input');v.classList.remove('live-mirror');v.pause();v.srcObject=null;v.removeAttribute('src');v.load();el('inHint').hidden=false;el('status').textContent=message;controls()}
+function end(s,message){if(current!==s)return;send(s,{type:'session.close'});current=null;s.enrollment?.fill(0);showSpeakerMode();clearInterval(s.firstFrameTimer);if(s.decoder&&s.decoder.state!=='closed')s.decoder.close();for(const frame of s.frames)frame.img.close?.();s.ws?.close();s.creditSocket?.close();s.stream?.getTracks().forEach(t=>t.stop());s.audio?.close().catch(()=>{});s.inputAudio?.close().catch(()=>{});const v=el('input');v.classList.remove('live-mirror');v.pause();v.srcObject=null;v.removeAttribute('src');v.load();el('inHint').hidden=false;el('status').textContent=message;controls()}
 function encode(arr){const bytes=new Uint8Array(arr.buffer,arr.byteOffset,arr.byteLength);let data='';for(let i=0;i<bytes.length;i+=8192)data+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(data)}
 function drawContained(ctx,image,sourceWidth,sourceHeight,width,height){const scale=Math.min(width/sourceWidth,height/sourceHeight),w=sourceWidth*scale,h=sourceHeight*scale;ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);ctx.drawImage(image,(width-w)/2,(height-h)/2,w,h)}
 function gateMicAudio(pcm,thresholdDb){
@@ -49,6 +91,7 @@ async function cameraBlock(s,n,uploaded=false){const capturedAt=performance.now(
   while(current===s && s.mic.length<target-start)await delay(4);
   if(current!==s)return;
   const pcm=Float32Array.from(s.mic.splice(0,target-start));
+  if(s.speaker!=='raw')return {frames,samples:pcm,speech:true,capturedAt,uploaded};
   const threshold=el('micNoiseGateDb').value,gate=gateMicAudio(pcm,threshold);
   const level=gate.rms>0?(20*Math.log10(gate.rms)).toFixed(1):'−∞';
   el('micInputLevel').textContent='输入 '+level+' dBFS · '+(threshold===''?'门限关闭':gate.muted?'已替换为静音':'通过门限');
@@ -73,7 +116,7 @@ async function captureLive(s){
       s.captureStopped=true;s.capturing=false;s.stream.getTracks().forEach(t=>t.stop());
       el('status').textContent='推理落后，采集已暂停，正在播完已录内容';return;
     }
-    el('inputlabel').textContent=(block.speech?'检测到语音':'当前安静')+' · 待提交 '+s.queue.length+' 块';
+    el('inputlabel').textContent=(s.speaker!=='raw'?'主讲校验':block.speech?'检测到语音':'当前安静')+' · 待提交 '+s.queue.length+' 块';
   }
 }
 async function produce(s){let start=performance.now();let previewStarted=false;
@@ -144,7 +187,8 @@ function paint(s){if(current!==s)return;let frame;while(s.frames.length&&s.frame
     }
   }requestAnimationFrame(()=>paint(s))}
 async function start(mode){if(current||fileJob)return;el('streams').hidden=false;el('fileResultBox').hidden=true;el('fileResult').pause();el('comparisonResult').pause();const s={mode,sent:0,received:0,creditThrough:0,resetGeneration:0,submitted:[],receivedAt:[],playWait:[],captureTimes:[],playEnd:0,mic:[],frames:[],chain:Promise.resolve()};current=s;controls();el('outHint').hidden=false;el('status').textContent='正在建立会话…';el('stats').textContent='等待首个音视频块';el('output').getContext('2d').clearRect(0,0,el('output').width,el('output').height);
-  try{if(mode==='live'&&!el('micNoiseGateDb').reportValidity())throw Error('静音门限须在 −80 到 0 dBFS 之间，或留空关闭');const persona=personaPacket();s.audio=new AudioContext();await s.audio.resume();s.h264=await h264Supported();const v=el('input');v.controls=false;
+  s.speaker=mode==='live'?speakerMode():'raw';
+  try{if(mode==='live'&&s.speaker==='raw'&&!el('micNoiseGateDb').reportValidity())throw Error('静音门限须在 −80 到 0 dBFS 之间，或留空关闭');const persona=personaPacket();s.audio=new AudioContext();await s.audio.resume();s.h264=await h264Supported();const v=el('input');v.controls=false;
     if(mode==='live'){
       v.classList.add('live-mirror');
       const videoConstraints={facingMode:{ideal:'user'},frameRate:{ideal:24,max:30}};
@@ -155,13 +199,33 @@ async function start(mode){if(current||fileJob)return;el('streams').hidden=false
       s.capture=document.createElement('canvas');const scale=Math.min(1,320/v.videoWidth,384/v.videoHeight);s.capture.width=Math.max(2,Math.round(v.videoWidth*scale/2)*2);s.capture.height=Math.max(2,Math.round(v.videoHeight*scale/2)*2);s.ctx=s.capture.getContext('2d');
       s.inputAudio=new AudioContext();await s.inputAudio.audioWorklet.addModule('./capture.js');await s.inputAudio.resume();
       const source=s.inputAudio.createMediaStreamSource(s.stream),mic=new AudioWorkletNode(s.inputAudio,'mic-capture'),mute=s.inputAudio.createGain();mute.gain.value=0;source.connect(mic).connect(mute).connect(s.inputAudio.destination);
+      if(s.speaker==='enroll'){
+        el('status').textContent='正在录制主讲人声音';
+        s.enrollment=await recordSpeaker(s,mic);
+        if(current!==s)return;
+      }
       mic.port.onmessage=e=>{if(s.capturing)s.mic.push(...e.data)};s.inputNodes=[source,mic,mute]
     }else{v.classList.remove('live-mirror');v.srcObject=null;v.src='./example.mp4';v.muted=false;v.volume=.45;v.load()}
     el('inputlabel').textContent=mode==='live'?'摄像头与麦克风':'内置对话样片';el('inHint').hidden=true;
     s.count=(await(await fetch('./status')).json()).blocks;if(current!==s)return;
-    const ws=s.ws=new WebSocket(new URL('./ws?setup=1&binary=1&credits=1'+(s.h264?'&video=h264':''),location.href).href.replace(/^http/,'ws'));
-    ws.binaryType='arraybuffer';ws.onopen=()=>{send(s,persona);el('status').textContent='正在准备人物和模型…'};
+    const ws=s.ws=new WebSocket(new URL('./ws?setup=1&binary=1&credits=1'+(s.speaker==='raw'?'':'&speaker='+s.speaker)+(s.h264?'&video=h264':''),location.href).href.replace(/^http/,'ws'));
+    ws.binaryType='arraybuffer';ws.onopen=()=>{
+      if(current!==s)return;
+      if(s.enrollment){
+        ws.send(s.enrollment);
+        s.enrollment.fill(0);
+        delete s.enrollment;
+      }
+      send(s,persona);el('status').textContent='正在准备人物和模型…'};
     ws.onmessage=e=>{if(current!==s)return;const p=typeof e.data==='string'?JSON.parse(e.data):unpackPacket(e.data);
+      if(p.type==='cam.decision'){
+        const state=p.locked?'已锁定':p.expired?'未锁定，仅检测语音':'学习中';
+        el('speakerStatus').textContent=state+' · '+(p.allowed?'通过':'拦截');
+        return;
+      }
+      if(p.type==='demo.recording'&&s.speaker!=='raw'){
+        el('speakerStatus').textContent=s.speaker==='auto'?'学习中':'已注册';
+      }
       if(Number.isSafeInteger(p.server_event_seq))send(s,{type:'session.event_ack',server_event_seq:p.server_event_seq});
       if(p.type==='demo.recording_warning')el('recordingStatus').textContent='录像保存异常：'+p.message;
       if(p.type==='demo.recording'){s.recordingId=p.id;sessionStorage.setItem('duo-call-recording:'+location.pathname,p.id);watchRecording(p.id);if(p.input_credit_key)connectInputCredits(s,p.input_credit_key)}

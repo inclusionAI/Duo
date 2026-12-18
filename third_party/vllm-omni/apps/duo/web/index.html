@@ -6,9 +6,19 @@
 <div class="fields"><label>预设<select id="preset"></select></label><label>助手画面方向<select id="orientation"><option value="portrait">竖屏 576 × 768（3:4）</option><option value="landscape">横屏 768 × 576（4:3）</option></select></label><label>生成种子<input type="number" id="generationSeed" min="0" max="4294967295" step="1" placeholder="自动"></label><button type="button" id="randomSeed" class="secondary">随机种子</button><label>设定方式<select id="promptMode"><option value="system">整段 System prompt</option><option value="fields">人物与环境字段</option></select></label><label class="structured-setting" hidden>人物外观<textarea id="appearance" maxlength="800" rows="2"></textarea></label>
 <label class="structured-setting" hidden>环境<textarea id="environment" maxlength="800" rows="2"></textarea></label><label class="structured-setting" hidden>初始姿态<textarea id="initial_pose" maxlength="800" rows="2"></textarea></label>
 <label class="system-setting">System prompt<textarea id="systemPrompt" maxlength="16000" rows="8" placeholder="输入一段人物、场景与行为设定，或粘贴完整模型 system 消息"></textarea></label><small class="system-setting">可直接输入一段设定；完整模型 system 消息会原样使用。此模式无需填写人物、环境和初始姿态。</small><label>导入设定 JSON<input type="file" id="import" accept=".json,application/json"></label><small>JSON 可提供 system_prompt，或 appearance、environment、initial_pose。参考图按所选方向等比缩放并留边，设置在开始会话时生效。</small></div></fieldset></details>
+<div id="speakerControls" hidden>
+  <label>实时收音模式
+    <select id="speakerMode">
+      <option value="enroll">CAM++ · 预注册</option>
+      <option value="auto">CAM++ · 免注册</option>
+      <option value="raw">原始收音</option>
+    </select>
+  </label>
+  <span class="note" id="speakerStatus" role="status"></span>
+</div>
 <div class="toolbar"><button id="live">开始摄像头对话</button><button id="sample" class="secondary">使用示例对话</button><button id="resetMedia" class="ghost" disabled title="在已提交块发布后清除 Realization/Codec 缓存，保留 Intent 对话历史与时间轴">累积误差重置</button><button id="stop" class="ghost" disabled>结束</button><span id="status" role="status">连接服务中…</span></div>
 <p id="recordingBox" class="note" hidden><span id="recordingStatus"></span> <a id="recordingInputDownload" class="download" download hidden>下载用户 MP4</a> <a id="recordingOutputDownload" class="download" download hidden>下载助手 MP4</a> <a id="recordingDownload" class="download" download hidden>下载通话对照 MP4</a></p>
-<div class="mic-gate note"><label>麦克风静音门限（dBFS）<input type="number" id="micNoiseGateDb" min="-80" max="0" step="1" value="-40" placeholder="关闭"></label><span id="micInputLevel">等待麦克风输入</span><small>仅实时麦克风生效，可在通话中调整；低于门限的整块音频替换为静音。数值越高，静音范围越大；留空关闭。</small></div>
+<div class="mic-gate note" id="rawGate"><label>麦克风静音门限（dBFS）<input type="number" id="micNoiseGateDb" min="-80" max="0" step="1" value="-40" placeholder="关闭"></label><span id="micInputLevel">等待麦克风输入</span><small>仅实时麦克风生效，可在通话中调整；低于门限的整块音频替换为静音。数值越高，静音范围越大；留空关闭。</small></div>
 <p id="resetStatus" class="note" role="status"></p>
 <section class="file-upload" aria-label="视频文件推理">
 <label>输入视频<input type="file" id="inputVideo" accept="video/*"></label>
@@ -28,4 +38,4 @@
 <p class="note">对照视频：左侧画面／左声道为输入，右侧画面／右声道为模型。可用播放器全屏查看。</p>
 </section>
 <section class="streams" id="streams"><article><div><b>输入</b><span id="inputlabel">你的画面与声音</span></div><div class="screen"><video id="input" muted playsinline></video><i id="inHint">等待输入画面</i></div></article><article><div><b>模型回应</b><span>24 fps · 立体声</span></div><div class="screen"><canvas id="output" width="576" height="768"></canvas><i id="outHint">生成的画面将在这里播放</i></div></article></section>
-<footer><span>Intent · Realization · Codec</span><span id="stats">等待开始</span></footer><p class="note"><label><input type="checkbox" id="catchup" checked> 自动追赶延迟</label> <span id="buffer"></span> <span id="latency"></span></p><p class="note">建议佩戴耳机。开始后可以自然说话，停顿片刻给模型留出回应时间。结束会话可重新开始。</p></main><script defer src="./video_decoding.js?v=20261106-record1"></script><script defer src="./catchup.js?v=20261106-record1"></script><script defer src="./input_catchup.js?v=20261106-record1"></script><script defer src="./input_credits.js?v=20261113-credit1"></script><script defer src="./file_jobs.js?v=20261113-credit1"></script><script defer src="./app.js?v=20261201-mic-gate2"></script></body></html>
+<footer><span>Intent · Realization · Codec</span><span id="stats">等待开始</span></footer><p class="note"><label><input type="checkbox" id="catchup" checked> 自动追赶延迟</label> <span id="buffer"></span> <span id="latency"></span></p><p class="note">建议佩戴耳机。开始后可以自然说话，停顿片刻给模型留出回应时间。结束会话可重新开始。</p></main><script defer src="./video_decoding.js?v=20261106-record1"></script><script defer src="./catchup.js?v=20261106-record1"></script><script defer src="./input_catchup.js?v=20261106-record1"></script><script defer src="./input_credits.js?v=20261113-credit1"></script><script defer src="./file_jobs.js?v=20261113-credit1"></script><script defer src="./app.js?v=20261218-speaker"></script></body></html>
