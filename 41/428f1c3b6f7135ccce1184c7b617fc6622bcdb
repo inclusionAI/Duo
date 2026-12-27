@@ -1,0 +1,52 @@
+duo/models/intent/bundle.py
+  s_a5bdb882c44962::t_a1ef3587f86ffc 25-27
+  s_a5bdb882c44962::t_64942aa448a38b 1-24,28-45
+duo/models/intent/prompt.py
+  s_a5bdb882c44962::t_a1ef3587f86ffc 38,41-44
+  s_a5bdb882c44962::t_776ab2a8f8bb7d 1,9-37,39-40,45-63
+duo/models/intent/c2.py
+  s_a5bdb882c44962::t_a1ef3587f86ffc 19-54
+  s_a5bdb882c44962::t_6d34735ac27afb 1-18,55-75
+tests/test_intent_bundle.py
+  s_a5bdb882c44962::t_a1ef3587f86ffc 1-40,42-43,45-110
+  s_a5bdb882c44962::t_25a6ce1fc3ffe1 41,44
+tests/test_intent_prompt.py
+  s_a5bdb882c44962::t_a1ef3587f86ffc 63-72
+README.md
+  s_a5bdb882c44962::t_36709d3bf5a264 82,89-90,105,117-129,150-152,196,198-199
+configs/inference.example.json
+  s_a5bdb882c44962::t_5e5227e18da676 21
+duo/config.py
+  s_a5bdb882c44962::t_a3b6aea3f2085c 76,132-138
+duo/data/sequence.py
+  s_a5bdb882c44962::t_83b5b8e69d275c 112-113,115,117
+duo/inference_runtime/engine.py
+  s_a5bdb882c44962::t_f75c5b4633d97e 202
+duo/models/intent/streaming.py
+  s_a5bdb882c44962::t_87ee07408dfbab 50,65,94-97,176-178,210,254-256,260-261,438
+duo/models/realization/modules/intent.py
+  s_a5bdb882c44962::t_0265c521f7d5fe 8-9,25,78,229-230,267-270
+duo/preprocessing/pipeline.py
+  s_a5bdb882c44962::t_ed7d9a5a061b9c 285
+duo/preprocessing/video.py
+  s_a5bdb882c44962::t_a8ef6969d93b20 7,32-33,60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "41428f1c3b6f7135ccce1184c7b617fc6622bcdb",
+  "prompts": {},
+  "sessions": {
+    "s_a5bdb882c44962": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28811-cab3-7293-9e19-c8b388c93231",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Grason-Lu <luguoshan.lgs@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a1ef3587f86ffc": 71
+  }
+}
