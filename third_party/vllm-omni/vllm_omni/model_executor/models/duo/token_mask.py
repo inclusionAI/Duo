@@ -26,7 +26,12 @@ def apply_forbidden_mask(logits, indices, vocab_size):
     return logits
 
 
-def normalize_action_logits(logits, last_tokens, config):
+def question_speak_bias(chunk_text, strength):
+    """Use only the current chunk, including any newly recognized ASR text."""
+    return strength if chunk_text.rstrip().endswith(("?", "？")) else 0.0
+
+
+def normalize_action_logits(logits, last_tokens, config, *, speak_bias=None):
     """Commit the reference greedy action without generating discarded tails.
 
     Invalid/empty first actions become WAIT, rather than choosing the best
@@ -37,13 +42,16 @@ def normalize_action_logits(logits, last_tokens, config):
 
     count, limit, wait, speak, eos = config.unbind(-1)
     first = count == 0
+    rows = torch.arange(logits.shape[0], device=logits.device)
+    if speak_bias is not None:
+        # Bias before the invalid-action fallback, without restricting the vocabulary.
+        logits[rows, speak] += torch.where(first, speak_bias, 0.0).to(logits.dtype)
     best = logits.argmax(-1)
     fallback = first & (best != wait) & (best != speak)
     stop = ((count == 1) & (last_tokens == wait)) | ((count >= limit) & (count > 0))
     chosen = torch.where(fallback, wait, eos)
     forced = fallback | stop
     logits.masked_fill_(forced[:, None], -float("inf"))
-    rows = torch.arange(logits.shape[0], device=logits.device)
     logits[rows, chosen] = torch.where(forced, 0.0, logits[rows, chosen])
 
 

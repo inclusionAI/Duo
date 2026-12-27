@@ -1,0 +1,89 @@
+{
+  "adapter_config_sha256": "420c18201fecf0ebeb3017c32807fa07c7863d4a56b38ed938effc47cd8f63dd",
+  "adapter_model_sha256": "9c11ef465bd7f8b12b1db625cd4226037feb9afd08c7567fcea9f63ff77072e4",
+  "assistant_target_timing": "speech_start_ms",
+  "assistant_video_in_qwen_context": false,
+  "causal_context": "A_<i text + U_<i text/user_video",
+  "chat_template_sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4",
+  "chunk_clock": {
+    "boundary_authority": "exact_frame_fraction",
+    "fps": 24,
+    "frames": [
+      17
+    ],
+    "time_base": {
+      "denominator": 24,
+      "numerator": 1,
+      "unit": "second"
+    },
+    "type": "repeating_frame_pattern",
+    "unit": "frames"
+  },
+  "chunk_tokens": {
+    "708": {
+      "id": 151679,
+      "text": "<chunk_708>"
+    }
+  },
+  "fps": 24,
+  "frames_per_block": 17,
+  "h50_layer": 50,
+  "intent_c2_clock_off": "adapters-384.pt",
+  "intent_c2_sha256": "43dab7e6813c1c7f4cb676426d8c6d97909454e81d72337b6019c5f7280af30f",
+  "intent_version": "2.1.3",
+  "schema": "duplex_qwenvl_checkpoint_v1",
+  "special_tokens": {
+    "blank": {
+      "id": 151677,
+      "text": "<blank>"
+    },
+    "emotions": {},
+    "speak": {
+      "id": 151680,
+      "text": "<speak>"
+    },
+    "wait": {
+      "id": 151676,
+      "text": "<wait>"
+    }
+  },
+  "tokenizer_json_sha256": "08a5d3b401f178931d3c3a2e937ab8847095e407625d18806f8704f30ed474fe",
+  "tokenizer_transition": {
+    "actual_sha256": "08a5d3b401f178931d3c3a2e937ab8847095e407625d18806f8704f30ed474fe",
+    "kind": "operator_reviewed",
+    "old_sha256": "eea4f2f12458a4197a5d174eac3171cc10c64258aa4cc965ddf0cfeed792c172"
+  },
+  "trainable_token_ids": [
+    151676,
+    151677,
+    151679,
+    151680
+  ],
+  "training_options": {
+    "action_token_weight": 1.5,
+    "deferred_interruption_recovery_probability": 0.0,
+    "explicit_speak_token": true,
+    "local_history_corruption_probability": 0.0,
+    "missed_opening_recovery_probability": 0.0,
+    "speak_token": {
+      "id": 151680,
+      "text": "<speak>"
+    },
+    "system_instruction_language": "English",
+    "system_prompt_augmentation_probability": 0.0,
+    "terminal_user_wait_mask_min_units": 0,
+    "video_cache_contract": {
+      "max_pixels": [
+        262144
+      ],
+      "neutral_camera_samples": 334,
+      "samples_checked": 5312,
+      "spatial_resize_scopes": [
+        "frame_pattern_block"
+      ],
+      "text_only_samples": 2290
+    },
+    "visual_grounding_token_weight": 2.0
+  },
+  "training_protocol": "strict_causal_chunk_prediction_v1"
+}

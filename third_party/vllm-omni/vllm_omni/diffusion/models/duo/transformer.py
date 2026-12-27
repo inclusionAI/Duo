@@ -36,10 +36,13 @@ def rotary(value, frequencies, coefficients=None):
 
 def refiner_mask(sequence):
     mask = dense_mask(sequence.refiner_groups, sequence.refiner_groups, sequence.device, refiner=True)
-    if sequence.text_valid_rows is not None:
+    if sequence.text_valid_rows is not None or sequence.shared_valid_rows is not None:
         shared = sequence.refiner_text.shape[1] - sequence.text_indices.numel()
         keys = torch.arange(mask.shape[1], device=sequence.device)
-        mask = mask & (keys < shared + sequence.text_valid_rows[0])[None, :]
+        if sequence.shared_valid_rows is not None:
+            mask = mask & ((keys < sequence.shared_valid_rows[0]) | (keys >= shared))[None, :]
+        if sequence.text_valid_rows is not None:
+            mask = mask & (keys < shared + sequence.text_valid_rows[0])[None, :]
     return mask
 
 

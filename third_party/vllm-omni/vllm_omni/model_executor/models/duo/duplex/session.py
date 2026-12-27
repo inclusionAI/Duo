@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from vllm_omni.engine.duplex.plugin import DefaultDuplexModelSessionState
 from vllm_omni.model_executor.models.joyai_vl_interaction.duplex.input import JoyAIFrameBuffer
 
+from .blank_wait import BlankWaitGuard
+
 
 class DuoInputBuffer(JoyAIFrameBuffer):
     """Official transactional PCM buffer; retain one complete codec observation."""
@@ -27,6 +29,29 @@ class DuoInputBuffer(JoyAIFrameBuffer):
 
 
 @dataclass
+class DuoAsrWindowState:
+    # Up to max_history_chunks completed chunks: (item_id, audio_f32, raw_prefix_text).
+    chunks: list[tuple[str, object, str]] = field(default_factory=list)
+    lang_prefix: str = ""
+    pending: str = ""
+    last_output_empty: bool = False
+    last_asr_item_id: str | None = None
+    vad_state: object = None
+    last_tail_silence_ms: int | None = None
+    last_tail_item_id: str | None = None
+
+    def clear(self):
+        self.chunks.clear()
+        self.lang_prefix = ""
+        self.pending = ""
+        self.last_output_empty = False
+        self.last_asr_item_id = None
+        self.vad_state = None
+        self.last_tail_silence_ms = None
+        self.last_tail_item_id = None
+
+
+@dataclass
 class DuoSessionState(DefaultDuplexModelSessionState):
     request_id: str | None = None
     fence: int = -1
@@ -36,6 +61,8 @@ class DuoSessionState(DefaultDuplexModelSessionState):
     asr_next_block: int = 0
     asr_previous_audio: tuple[str, object] | None = None
     asr_previous_result: tuple[str, str] | None = None
+    asr_previous_language: int | None = None
+    asr_window: DuoAsrWindowState = field(default_factory=DuoAsrWindowState)
     ledger: list[int] = field(default_factory=list)
     expected: list[int] = field(default_factory=list)
     reference: object = None
@@ -54,6 +81,7 @@ class DuoSessionState(DefaultDuplexModelSessionState):
     first_utterance_complete: bool = False
     waiting_for_user: bool = False
     prefilled_wait: bool = False
+    blank_wait: BlankWaitGuard = field(default_factory=BlankWaitGuard)
     media_reset_generation: int = 0
     reset_media_cache: bool = False
     next_body_hidden: object = None
@@ -98,6 +126,8 @@ class DuoSessionState(DefaultDuplexModelSessionState):
         self.pending_tail_token = None
         self.asr_previous_audio = None
         self.asr_previous_result = None
+        self.asr_previous_language = None
+        self.asr_window.clear()
         self.recent_assistant_speech.clear()
         self.ledger.clear()
         self.expected.clear()

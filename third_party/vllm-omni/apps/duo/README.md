@@ -28,7 +28,12 @@ When building from a source archive without `.git` metadata, set
 version can be determined. A compatible build environment, including the
 repository's build dependencies, is still required.
 
-Supply these compatible artifacts separately:
+For [Duo 1.2 bundles](#duo-12-bundles), use the shared causal base and
+the desired Realization variant. The base includes Intent, ASR and Codec.
+Supply a matching reference image and latent. Only load trusted checkpoints
+because the launcher uses `--trust-remote-code`.
+
+For the older layout, supply these artifacts separately:
 
 - A Duo causal-base checkpoint directory containing `Ref2VA`,
   `FL2VA/text_encoder`, `FL2VA/video_vae`, and `FL2VA/audio_vae`. The
@@ -41,6 +46,15 @@ Supply these compatible artifacts separately:
   normalization). Use reference material you have permission to process.
 - For FP8 attention, a calibration profile for the selected checkpoint and TP layout.
   See [component tools](../../benchmarks/diffusion/duo/README.md).
+
+Intent uses the per-block pixel budget from
+`training_options.video_cache_contract.max_pixels` in the protocol manifest.
+The field accepts an integer or a single-element array. A missing or ambiguous
+budget in a declared contract stops session setup. Older manifests without
+a video cache contract retain the historical 16,384 budget. Check the first
+block's `Duo Intent video` log for the resolved budget, grid and visual token
+count. For example, 17 frames at 320 × 384 with a 262,144 budget produce a
+9 × 8 × 6 grid and 108 visual tokens.
 
 Model and adapter access and weight licenses are determined by their providers.
 Model adapters, protocol metadata, and FP8 profiles are supplied with the
@@ -57,12 +71,14 @@ Custom images and changed codecs still require reference encoding.
 
 ## Microphone Noise Gate
 
-The browser exposes a live microphone threshold in dBFS, defaulting to -40.
-It can be changed during a call; clearing the field disables the gate. Each
-input block below the RMS threshold is replaced with zeros and marked silent
-before submission. The page shows the measured input level and whether the
-block was muted. Uploaded videos and sample playback keep their own audio
-processing.
+Studio starts in raw microphone mode with the noise gate enabled at
+-40 dBFS. Classic also defaults to -40 dBFS in raw mode.
+When enabled, two consecutive 20 ms windows (10 ms hop) above the threshold
+keep the whole block. Speech near the end of a block lowers the threshold by
+6 dB for the first 120 ms of the next block. Other blocks are zeroed.
+With the gate off, recordings keep the original samples. ASR skips blocks
+whose windows all fall below -70 dBFS. Video and turn timing continue.
+Uploaded videos and samples are unchanged.
 
 ### Optional CAM++ speaker gate
 
@@ -93,21 +109,24 @@ EOF
 After both checks pass, start the gateway as described under Run. Use HTTPS
 or localhost for microphone access. Choose a mode before each live call.
 
-- **预注册** (default when configured) records the current caller for five
+- **预注册** (Classic default when configured) records the current caller for five
   seconds before connecting to Duo. Speak alone for at least two seconds.
   Invalid audio requires a new attempt. The gateway consumes this first
   binary message in memory before starting the recorder. Each call needs
   a new recording. The reference and embedding are never saved.
 - **免注册** uses Silero speech detection while learning from the call.
-  Speak first for about five seconds. At blocks 7–14, at least three 0.8 s
-  voiced segments must agree. With multiple clusters, wait until block 10
-  and require a 60% majority including the last four segments. Without a
-  lock by block 14, continue with speech detection alone. Other speakers
-  may pass before lock. Normal call recording applies from the start.
+  Speak first for about five seconds. Only blocks passing both the energy
+  and speech checks count toward the 14-block learning budget. Locking
+  requires at least seven elapsed blocks and three 0.8 s voiced segments.
+  With multiple clusters, wait until ten elapsed blocks and require a 60%
+  majority including the last four segments. If the budget runs out before
+  lock, continue with speech detection alone. Other speakers may pass
+  before lock. Normal call recording applies from the start.
 - **原始收音** uses the original adjustable browser threshold. This is the
   only path when the gateway starts without `DUO_CAM_MODEL`.
 
-Both CAM++ modes bypass the browser threshold. After enrollment the cosine
+In Classic, both CAM++ modes bypass the browser threshold. In Studio,
+the noise gate applies to all microphone modes. After enrollment the cosine
 threshold is 0.29, with a 0.28 hold for up to three weak blocks. A drop over
 0.30 after two scores of at least 0.60 closes the gate. The minimum RMS is
 0.006. Run `PYTHONPATH=web python -m unittest discover -s tests` from
@@ -134,7 +153,36 @@ with the chosen checkpoint and geometry on the target system.
 
 ## Prepare a Runtime
 
-Run from the repository root, substituting local paths for every artifact and
+### Duo 1.2 bundles
+
+Use the matching 1.2 causal base for shared components. The bundled
+`intent_adapter/serving.protocol.json` selects the tokenizer and Step16
+adapter. Preparation checks the C2 Step384 file against the protocol and
+uses the bundled ASR model. Leave `--intent-protocol` unset for this layout.
+The [release protocol](../../../../configs/intent/v213/duo-1.2/serving.protocol.json)
+is included for verification. Keep the base in place while serving because
+the runtime links to its weights. Run from `third_party/vllm-omni`.
+
+```bash
+/path/to/engine/bin/python apps/duo/prepare.py \
+  --runtime-dir /path/to/new-runtime \
+  --model-root /models/Duo-1.2-causal-base \
+  --realization-dcp /models/Duo-1.2-distill \
+  --reference-image apps/duo/assets/personas/portraits/seaside/portrait.jpg \
+  --reference-latent apps/duo/assets/personas/portraits/seaside/reference.pt \
+  --engine-python /path/to/engine/bin/python \
+  --web-python /path/to/web/bin/python
+```
+
+For serialized FP8, replace the DCP argument with
+`--fp8-transformer /models/Duo-1.2-distill-quant`. For causal sampling
+use `--realization-dcp /models/Duo-1.2-causal-base` with the complete base.
+The 1.2 backbone is FL2VA. Earlier Ref2VA releases use a different backbone
+even when their tensor index and configuration hashes match.
+
+### Explicit component paths
+
+Run from `third_party/vllm-omni`, substituting local paths for every artifact and
 both Python environments. `prepare.py` creates a new directory and writes
 configuration and launch scripts; it does not launch the service.
 
@@ -218,15 +266,72 @@ The Duo templates reserve 1,048,576 positions for this coordinate range.
 Before the next block would exceed the position table, the service ends the
 call with a message to start a new call.
 
-Live ASR includes the previous adjacent input chunk by default and submits
-only the new text after trimming matching overlap. Disable overlap with
-`--no-asr-overlap-previous-chunk`. Intent applies a default logit penalty of
+For Intent v2.1.2 and v2.1.3, new runtimes use the v2 video system prompt by default.
+Select it with `--intent-system-prompt-version v2` or restore the previous
+template with `--intent-system-prompt-version legacy`. The session key is
+`intent_system_prompt_version`. The gateway previews the same template the
+engine renders from the original description. An explicitly edited complete
+message takes precedence. For either template, Realization shares the
+Intent hidden states from the opening quote through the description.
+The closing quote and following instructions are excluded. Tokenization
+uses the entire chat prefix. A token containing the opening quote can
+include a leading space. A token containing the closing quote can also
+contain final punctuation, in which case the entire token is excluded.
+
+The default spoken-token repetition penalty is 1.1. Set
+`--intent-spoken-repetition-penalty 1.0` to disable it. This setting is
+independent of the bigram penalty below. Regenerate the runtime and restart
+the engine and gateway to pick up new defaults.
+
+Studio selects `rb1_w10_tail64` by default. The engine default for clients
+without a preset is `win4_auto_r0_nosystem`. It continues from up to three
+adjacent audio chunks and their text, submitting each new transcript immediately.
+A gap, two consecutive empty outputs or a change of language header breaks
+continuation. No previous transcript is rewritten.
+
+For optional language priors, pass `--asr-language-bias 0.6 0.35 0.45` to
+`prepare.py` in win4 mode. These example logit offsets apply to Chinese,
+English and the last confirmed language respectively. Offsets stack and
+only affect the language token. Omit the flag to keep the original behavior.
+
+With this option win4 commits the first transcript immediately. The next
+contiguous chunk decodes both audio blocks together without a language or
+text prefix from the first. Only the joint label can earn a future history
+bonus, provided it occupies one token, has at least 70% raw probability and
+the decode adds words. The last confirmed language survives a pause and
+is cleared on session reset.
+
+The joint transcript replaces the ASR window's internal prefix. Intent gets
+only the suffix after aligning the first transcript to the new prefix,
+ignoring punctuation and case and allowing at most one edit per three
+characters (two edits maximum). If alignment fails, Intent receives the
+full joint transcript and may retain an earlier error or overlap. No
+committed text is rewritten. Decoding both blocks can add tokens to the
+second request. Later blocks resume the normal sliding window.
+`DUO_TRACE_PATH` records the selected language token ID and raw top-five
+log probabilities, including the selected token if outside the top five.
+
+Intent applies a default logit penalty of
 2.0 to eligible bigrams from the last 24 speaking chunks still in its KV window.
 Wait chunks do not consume a slot, and bigrams never cross a wait boundary.
 Set `--intent-output-repeat-penalty 0` to disable the penalty.
-Intent also applies a repetition factor of 1.1 to eligible recently spoken
-Assistant tokens. Set `--intent-spoken-repetition-penalty 1.0` to disable this
-token-level penalty.
+
+When the current User chunk ends in `?` or `？` after trimming trailing whitespace,
+native Intent adds 0.5 to the initial `<speak>` logit before greedy action selection.
+Forced waits and subsequent body tokens are unchanged. Set
+`--intent-question-speak-bias 0` in `prepare.py` or `"intent_question_speak_bias": 0`
+in the session JSON to disable this adjustment.
+
+Native Intent waits during initial silence. Each nonblank User transcript
+releases this guard immediately and resets the reply counter. After Assistant
+has generated a letter or digit in response, four consecutive model-generated
+`<wait>` actions hold the next and all subsequent blank chunks at `<wait>`.
+Forced waits never count towards this threshold. New User text still goes
+through the configured opening and first-utterance rules. Video alone cannot
+release the guard. Set `--intent-blank-wait-threshold N` in `prepare.py` or
+`intent_blank_wait_threshold` in the session JSON. Zero disables the guard,
+including its initial silence rule, while keeping the existing opening rules.
+
 The demo keeps the final Chinese full stop in the chunk and Intent history.
 Set `"strip_trailing_period": true` in the session JSON to remove a standalone
 final Chinese full stop before committing the chunk to history.
@@ -280,17 +385,57 @@ setting bounds the generated video after the input, including in the aligned
 ASR mode. In that mode the reply can end earlier when the assistant returns
 to waiting, and the tail limit is rounded down to whole 17-frame chunks.
 
+### Realization graph cache
+
+The serial four-step template retains up to 64 graph slots per worker, allocated on demand.
+The text refiner pads shared hidden rows to 16, 32, 64 or 128 independently of the reply
+bucket. Longer descriptions retain their full length. Only real shared rows are included
+in the persistent prefix. Omit `shared_graph_buckets` for exact shared shapes.
+
 ### Generation Seed
 
 Under **Reference image and System prompt**, enter an integer from 0 to
-4294967295 or choose **Random seed** to fill in a value. Leave the field blank
-for automatic seeding. The setting applies when starting a live call or
+4294967295 or choose **Random seed** to fill in a value. Leave it blank to use the configured seed (default 42).
+The same seed and block index give the same noise seed across sessions. The setting applies when starting a live call or
 submitting an uploaded-video job. Direct duplex clients can pass the same
 integer as `extra_body.realization_seed` when starting a session.
 
 The seed fixes the Realization noise sequence for the same chunk indices. It does not
 control ASR or Intent, and identical seeds do not guarantee identical output
 when the input, model, or runtime differs.
+
+### Live AV delivery
+
+With SolarX and deferred clean, `prepare.py` enables latent streaming by default.
+Rebuild Studio and prepare a fresh runtime to use it. Select `--no-latent-stream`
+to keep whole-block delivery. Classic, warmup, file jobs and clients that omit
+`latent=1` on the gateway WebSocket still receive one packet per block.
+
+Studio requests `latent=1`. The gateway forwards `duo_latent_stream: true` in the
+session extra body. Each 17-frame block yields five ordered audio deltas with
+1, 4, 4, 4 and 4 frames. They share `video.chunk_index` and carry zero-based
+`latent_index`, `latent_count`, `chunk_complete` and half-open frame and sample
+bounds inside `video`. The frame rate is 24 Hz. The 32 kHz PCM boundary at
+frame F is `ceil(F * 32000 / 24)`. Acknowledge each transport event and play
+each slice as it arrives. Only the last slice advances the input credit.
+Unsegmented events are complete blocks.
+
+Studio measures call latency once per chunk, from the logical end of input
+capture to the first displayed frame. The first packet supplies the gateway
+processing duration. The rest of the browser round trip includes network,
+proxy and queueing time. Gateway commit timestamps persist until the final
+slice, so each packet can be correlated with its input.
+
+The three Codec measurements overlap. First-frame latency ends when the first
+slice is decoded, before JPEG and PCM encoding. Current-frame time covers the
+displayed latent's own decode and encoding. Whole-chunk time runs from the
+first decode call through the final encoded packet, including scheduling gaps.
+Gateway transcoding and packing are timed per slice. None of these measurements
+requires a GPU synchronization.
+
+The recording thread merges slices independently of playback. A saved call
+interrupted mid-block retains its incomplete output as `uncommitted-output.json`
+alongside the archive. Only complete output blocks enter the MP4 files.
 
 ### Recordings
 
@@ -316,8 +461,18 @@ The default template uses 5-latent/17-frame blocks at 24 fps, four DMD steps,
 new RoPE, flow shift 5, and same-block Codec output. It uses bounded Realization and
 Intent history, a complete default system prompt, and listen-first behavior.
 Custom reference images require the engine environment for encoding. The UI
-accepts either three appearance/scene/pose fields or a full system prompt;
-the latter may contain a complete model system message.
+accepts a system message, a short description, or structured persona fields.
+Plain text is one description regardless of line count. Structured input
+joins nonblank fields in order (`appearance`, `environment`, `voice`,
+`initial_pose`) with a newline. Legacy preserves these line breaks. V2 turns
+each line break into a space and labels the quoted text `Identity and appearance`.
+Neither template filters future actions or appends default conversation rules.
+
+`GET /presets` provides `prompt_input` for submission and `system_prompt` for
+display. Send the original input in the existing `system_prompt` request field
+unless the user edited the template. Keep the description label and enclosing
+quotes when editing a complete template. A persona selected for a session
+takes precedence over the engine's default message.
 
 On the target deployment, verify live ASR and reply continuity, reference
 encoding, video upload and comparison, cancellation, synchronization, and

@@ -12,7 +12,8 @@ stages:
   enable_prefix_caching: false
   default_sampling_params:
     temperature: 0.0
-    max_tokens: 256
+    max_tokens: 64
+    repetition_penalty: 1.05
   dtype: bfloat16
   max_num_batched_tokens: 256
   kv_cache_memory_bytes: 268435456
@@ -63,6 +64,7 @@ stages:
     intent_adapter_path: ${INTENT_ADAPTER}
     duo_intent_tp: true
     duo_wide_rows: true
+    duo_tight_prefix_window: true
   default_sampling_params:
     temperature: 0.0
     max_tokens: 128
@@ -98,7 +100,8 @@ stages:
       kv_capacity: 73728
       num_blocks: 2304
       page_size: 32
-      max_graphs: 32
+      max_graphs: 64
+      shared_graph_buckets: [16, 32, 64, 128]
       max_sessions: 1
       sampling_stage: dmd
       flow_shift: 5.0

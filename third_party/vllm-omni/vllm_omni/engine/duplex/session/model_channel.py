@@ -571,6 +571,15 @@ class ModelChannel:
                         cleanup_exc,
                     )
                 raise
+            if append_plan.flushed_transcript:
+                raw_item_id = prompt_payload.get("realtime_item_id")
+                flushed_item_id = raw_item_id if isinstance(raw_item_id, str) and raw_item_id else None
+                self._emit_input_transcript(
+                    append_plan.flushed_transcript,
+                    item_id=flushed_item_id,
+                    audio_part=input_audio_part,
+                    epoch=fence.epoch,
+                )
             session.touch_lease(DuplexLeaseActivity.APPEND)
             if not (self._ctx.plugin.pipelined_input_limit and remaining_transcription_input is not None):
                 session.bind_request(request_id)
@@ -841,6 +850,31 @@ class ModelChannel:
                 # A chunk's turn cannot be final before its outputs are handled.
                 perf.mark_handled(item.context.perf_chunks)
 
+    def _emit_input_transcript(
+        self,
+        transcript: str,
+        *,
+        item_id: str | None,
+        audio_part: dict[str, object] | None,
+        epoch: int | None,
+    ) -> None:
+        if not transcript:
+            return
+        session = self._ctx.session
+        if item_id is None or session.update_input_transcript(
+            item_id,
+            transcript,
+            audio_part=audio_part,
+        ):
+            transcript_event: dict[str, object] = {
+                "type": "input.transcribed",
+                "transcript": transcript,
+                "epoch": epoch,
+            }
+            if item_id is not None:
+                transcript_event["realtime_item_id"] = item_id
+            self._out.emit(transcript_event)
+
     async def _on_stage_output_item(self, item: StageOutput) -> CommittedInputContinuation | None:
         session = self._ctx.session
         if session.state == DuplexSessionState.CLOSED or self._ctx.run.closing:
@@ -871,19 +905,12 @@ class ModelChannel:
             # This runs on the same mailbox as conversation edits and cancel,
             # after the request's fence has been checked above.
             resource = session.request_resources.get((item.stage_id, item.request_id))
-            if item.input_item_id is None or session.update_input_transcript(
-                item.input_item_id,
+            self._emit_input_transcript(
                 item.input_transcript,
+                item_id=item.input_item_id,
                 audio_part=resource.input_audio_part if resource is not None else None,
-            ):
-                transcript_event: dict[str, object] = {
-                    "type": "input.transcribed",
-                    "transcript": item.input_transcript,
-                    "epoch": expected_epoch,
-                }
-                if item.input_item_id is not None:
-                    transcript_event["realtime_item_id"] = item.input_item_id
-                self._out.emit(transcript_event)
+                epoch=expected_epoch,
+            )
         pending_transcription = self._input_transcriptions.get(item.request_id)
         if pending_transcription is not None:
             if not item.context.segment_finished:

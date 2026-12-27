@@ -83,6 +83,10 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
         self._duplex_adapter_path = getattr(vllm_config.model_config.hf_config, "intent_adapter_path", None)
         self._duplex_wide_rows = getattr(vllm_config.model_config.hf_config, "duo_wide_rows", False)
         self._duplex_intent_tp = getattr(vllm_config.model_config.hf_config, "duo_intent_tp", False)
+        self._duplex_tight_prefix_window = bool(
+            getattr(vllm_config.model_config.hf_config, "duo_tight_prefix_window", True)
+        )
+        self._prefix_raw_k_cache: dict[str, tuple[int, torch.Tensor]] = {}
         if (
             self._duplex_adapter_path
             and vllm_config.parallel_config.tensor_parallel_size != 1
@@ -93,6 +97,14 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
             raise ValueError("Do not combine fixed duplex adapter with dynamic vLLM LoRA")
         self._duplex_forbidden_ids = getattr(vllm_config.model_config.hf_config, "duo_forbidden_token_ids", None)
         super().__init__(vllm_config=vllm_config, prefix=prefix)
+        self.c2_mask = None
+        c2_path = getattr(vllm_config.model_config.hf_config, "intent_c2_clock_off", None)
+        if c2_path is not None:
+            from .intent_c2 import install_c2
+
+            if not self._duplex_adapter_path or not c2_path:
+                raise ValueError("C2 clock_off requires Step16 and C2 adapter paths")
+            self.c2_mask = install_c2(self.language_model.model, vllm_config, c2_path)
         if self._duplex_forbidden_ids is not None:
             vocab = text_config.vocab_size
             if not isinstance(self._duplex_forbidden_ids, list) or any(
@@ -114,6 +126,24 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
         # nested (final_hidden, aux_hidden) tuple.
         self.language_model.model._set_aux_hidden_state_layers((self.H50_LAYER,))
 
+    def _clear_deepstack_input_embeds(self, num_tokens: int | None) -> None:
+        # FULL graphs are captured with no live video. The upstream Python
+        # "active tokens" test can skip recording the clear. A later prefill
+        # slice may start on a visual row, which text decode would then reuse.
+        for buf in getattr(self, "deepstack_input_embeds", ()) or ():
+            buf[:num_tokens].zero_()
+        self.deepstack_input_embeds_num_tokens = 0
+
+    def on_requests_finished(self, finished_req_ids: set[str]) -> None:
+        # The runner calls this before embedding the next batch. A cancelled
+        # prefill may have written rows without running the graph's clear.
+        # Clear all scratch rows in place, including tails of larger buckets.
+        self._clear_deepstack_input_embeds(None)
+        prefix_cache = getattr(self, "_prefix_raw_k_cache", None)
+        if prefix_cache:
+            for req_id in finished_req_ids:
+                prefix_cache.pop(req_id, None)
+
     def prepare_runner_inputs(
         self,
         *,
@@ -132,10 +162,13 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
         self._realization_scheduled_metadata = attach_scheduled_metadata(
             {}, input_ids_buffer, positions, int(num_scheduled_tokens.sum())
         )
+        if self.c2_mask is not None:
+            self.c2_mask.prepare(num_computed_tokens, num_scheduled_tokens, sampling_extra_args)
         # CPU scheduling metadata; token-dependent decisions stay on the GPU.
         # Logits are outside the captured decoder, so no graph-key expansion.
         configs = [v.get("realization_action") for v in sampling_extra_args]
         self._realization_action_rows = None
+        self._realization_speak_bias = None
         self._realization_repeat_rows = None
         self._realization_spoken_repeat_rows = None
         if any(c is not None for c in configs):
@@ -152,12 +185,15 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
                     device=input_ids_buffer.device,
                 ),
             )
+            speak_bias = [0.0] * len(configs)
             pairs, penalties = [], []
             targets, factors = [], []
             for row, (done, size, config) in enumerate(zip(num_computed_tokens, num_scheduled_tokens, configs)):
                 if config is None:
                     continue
                 count = int(done + size) - config["start"]
+                if count == 0:
+                    speak_bias[row] = config.get("speak_bias", 0.0)
                 if 1 < count < config["limit"] and "output_repeat" in config:
                     penalty, bigrams = config["output_repeat"]
                     pairs.extend((row, prefix, target) for prefix, target in bigrams)
@@ -166,6 +202,10 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
                     factor, eligible = config["spoken_repetition"]
                     targets.extend((row, token) for token in eligible)
                     factors.extend([factor] * len(eligible))
+            if any(speak_bias):
+                self._realization_speak_bias = torch.tensor(
+                    speak_bias, dtype=torch.float32, device=input_ids_buffer.device
+                )
             if pairs:
                 self._realization_repeat_rows = (
                     torch.tensor(pairs, device=input_ids_buffer.device),
@@ -179,6 +219,8 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
         return input_ids, positions
 
     def post_sample_multimodal_outputs(self, *, req_ids, invalid_req_indices, multimodal_outputs):
+        # Graph replay clears the tensors, but does not replay Python assignments.
+        self.deepstack_input_embeds_num_tokens = 0
         # Sampled tails are not H50 rows; only the captured forward inputs join
         # the native per-request scheduled-row slicing/transport path.
         return {**multimodal_outputs, **self._realization_scheduled_metadata}
@@ -193,7 +235,7 @@ class DuoIntentForConditionalGeneration(Qwen3VLForConditionalGeneration):
         if action is not None and logits is not None:
             from .token_mask import normalize_action_logits
 
-            normalize_action_logits(logits, *action)
+            normalize_action_logits(logits, *action, speak_bias=self._realization_speak_bias)
             if self._realization_repeat_rows is not None:
                 from .token_mask import apply_assistant_bigram_penalty
 

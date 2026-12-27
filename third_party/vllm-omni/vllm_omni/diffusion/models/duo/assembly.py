@@ -159,6 +159,30 @@ def assemble_condition(
     return c
 
 
+def bucket_shared_sequence(sequence, boundaries):
+    """Pad only the current refiner input. The persistent prefix stays unpadded."""
+    n = sequence.refiner_groups[-1].start
+    capacity = next((size for size in boundaries if size >= n), n)
+    extra = capacity - n
+    text = sequence.refiner_text
+    if extra:
+        pad = text.new_zeros((1, extra, text.shape[-1]))
+        text = torch.cat((text[:, :n], pad, text[:, n:]), dim=1)
+    # All shared groups have identical visibility in the refiner. Keep their
+    # original boundaries in the separately assembled prefix and its KV pages.
+    body = sequence.refiner_groups[-1]
+    return replace(
+        sequence,
+        refiner_text=text,
+        refiner_groups=(
+            replace(sequence.refiner_groups[0], end=capacity),
+            replace(body, start=capacity, end=body.end + extra),
+        ),
+        text_selection=sequence.text_selection + extra,
+        shared_valid_rows=torch.tensor([n], device=sequence.device, dtype=torch.int32),
+    )
+
+
 def bucket_text_sequence(sequence, boundaries):
     """Cold admission: fixed capacity with a device-side valid text length."""
     n = sequence.text_indices.numel()

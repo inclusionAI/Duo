@@ -35,6 +35,7 @@ class DuplexOutputAction(str, Enum):
 @dataclass(frozen=True)
 class DuplexAppendPlan:
     prompt: dict[str, object]
+    flushed_transcript: str | None = None
 
 
 @dataclass(frozen=True)

@@ -114,3 +114,39 @@ def test_unfinished_recording_is_recovered_as_interrupted(tmp_path):
     status = rec.status()
     assert status["status"] == "done" and status["interrupted"] and status["uncommitted_input_frames"] == 1
     assert (tmp_path / "archive" / "calls" / identity / "uncommitted-input" / "0000.jpg").is_file()
+
+
+def test_recording_latent_reassembly_and_unfinished_tail(tmp_path):
+    manager = Recordings(tmp_path, tmp_path / "archive")
+    rec = manager.create()
+    for block, count in enumerate((5, 2)):
+        assert rec.put("input", {"type": "input_audio_buffer.commit"}, 0)
+        start = block * 17
+        for part in range(count):
+            stop = start + (1 if not part else 4)
+            a, b = ((n * 32000 + 23) // 24 for n in (start, stop))
+            v = dict(
+                chunk_index=block,
+                latent_index=part,
+                chunk_complete=part == 4,
+                frame_start=start,
+                frame_stop=stop,
+                audio_start_sample=a,
+                audio_stop_sample=b,
+                frames=[dict(data=jpeg("blue"))] * (stop - start),
+            )
+            pcm = np.full((b - a, 2), part, dtype="<i2")
+            event = json.dumps(dict(video=v, delta=base64.b64encode(pcm.tobytes()).decode()))
+            assert rec.put("output", event, len(event))
+            start = stop
+    rec.finish()
+    rec.thread.join(15)
+    assert rec.status()["status"] == "done", rec.status()
+    assert rec.status()["output_frames"] == 17
+    assert rec.status()["partial"] and rec.status()["uncommitted_output_frames"] == 5
+    folder = tmp_path / "archive" / "calls" / rec.id
+    with av.open(str(folder / "output.mp4")) as movie:
+        assert len(list(movie.decode(video=0))) == 17
+    tail = json.loads((folder / "uncommitted-output.json").read_text())
+    assert len(tail["video"]["frames"]) == 5
+    assert len(base64.b64decode(tail["delta"])) == (tail["video"]["audio_stop_sample"] - 22667) * 4

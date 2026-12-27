@@ -139,8 +139,29 @@ class MovieWriter:
             self.out.close()
 
 
+def _fit_model_frame(image, max_width=320, max_height=384, *, studio=False):
+    """Downscale proportionally into the upload bounding box without stretching or black bars."""
+    image = image.convert("RGB")
+    width, height = image.size
+    scale = min(1.0, max_width / width, max_height / height)
+    if studio:
+        # Canvas rounds positive half-integers up, even when no downscaling is needed.
+        target_w = max(2, 2 * math.floor(width * scale / 2 + 0.5))
+        target_h = max(2, 2 * math.floor(height * scale / 2 + 0.5))
+    elif scale >= 1.0:
+        return image.copy()
+    else:
+        target_w = max(2, 2 * round(width * scale / 2))
+        target_h = max(2, 2 * round(height * scale / 2))
+    return image.resize((target_w, target_h), Image.Resampling.BILINEAR)
+
+
 class FileInference:
     def __init__(self, root, engine, preset_path, legacy_root=None):
+        mode = os.environ.get("DUO_FILE_INPUT_MODE", "file")
+        if mode not in ("file", "studio"):
+            raise ValueError("DUO_FILE_INPUT_MODE must be 'file' or 'studio'")
+        self.studio_input = mode == "studio"
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.engine = engine
@@ -245,9 +266,14 @@ class FileInference:
                 if os.environ.get("DUO_INPUT_KEEP_ASPECT") == "1":
                     previous = (image.copy(), image.copy())
                 else:
-                    previous = tuple(
-                        ImageOps.pad(image, size, method=Image.Resampling.BILINEAR, color="black")
-                        for size in ((320, 384), OUTPUT_SIZES[job.setup.get("orientation", "portrait")])
+                    previous = (
+                        _fit_model_frame(image, studio=self.studio_input),
+                        ImageOps.pad(
+                            image,
+                            OUTPUT_SIZES[job.setup.get("orientation", "portrait")],
+                            method=Image.Resampling.BILINEAR,
+                            color="black",
+                        ),
                     )
                 last_time = timestamp
                 if frame.duration:
@@ -311,7 +337,8 @@ class FileInference:
             end = min(stop, len(audio), ((job.source_frames + origin) * 16000 + 23) // 24)
             if end > start:
                 pcm[: end - start] = audio[start:end]
-        speech = not job.aligned and bool(np.sqrt(np.mean(pcm.astype(np.float64) ** 2)) > 0.007)
+        # Studio's default live mic sends silent blocks too when the noise gate is off.
+        speech = not job.aligned and (self.studio_input or np.sqrt(np.mean(pcm.astype(np.float64) ** 2)) > 0.007)
         frames = [
             base64.b64encode((job.work / "frames" / f"{self.source_frame(job, i):08d}.jpg").read_bytes()).decode()
             for i in range(index * 17, (index + 1) * 17)

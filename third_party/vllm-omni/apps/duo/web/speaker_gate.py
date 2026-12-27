@@ -2,6 +2,11 @@
 """Per-call CAM++ microphone gate. Only inference sessions are shared."""
 
 import base64
+import json
+import os
+import subprocess
+import sys
+import threading
 
 import numpy as np
 
@@ -9,6 +14,7 @@ RATE = 16000
 FRAME = 512
 MIN_POWER = 0.006**2
 OPEN = 0.29
+LEARNING_BUDGET = 14
 
 
 def unit(v):
@@ -82,10 +88,15 @@ class SpeakerGate:
         self.profile = profile
         self.previous = self.strong = self.weak = 0
         self.vad = VoiceFrames(models.vad) if profile is None else None
-        self.blocks = 0
+        self.elapsed_blocks = 0
+        self.learning_blocks = 0
         self.voiced = []
         self.segments = []
         self.groups = []
+
+    @property
+    def expired(self):
+        return self.profile is None and self.learning_blocks >= LEARNING_BUDGET
 
     def accept(self, packet):
         audio = packet["audio"]
@@ -105,16 +116,19 @@ class SpeakerGate:
     def decide(self, pcm):
         audible = np.mean(pcm * pcm) >= MIN_POWER
         if self.profile is None:
-            self.blocks += 1
+            self.elapsed_blocks += 1
+            # Keep VAD continuous, but only spend the budget on admitted speech.
             frames = list(self.vad.speech(pcm))
-            if self.blocks <= 14:
+            speech = audible and len(frames) >= 3
+            if speech and not self.expired:
+                self.learning_blocks += 1
                 self._learn(frames)
-                if self.profile is not None or self.blocks == 14:
+                if self.profile is not None or self.expired:
                     self.voiced.clear()
                     self.segments.clear()
                     self.groups.clear()
             # A new lock takes effect on the next block. Never replay startup audio.
-            return audible and len(frames) >= 3
+            return speech
 
         score = float(self.profile @ self.models.vector(pcm)) if audible else 0
         active = score >= (0.28 if self.previous else OPEN)
@@ -144,12 +158,65 @@ class SpeakerGate:
             self.segments.append((audio, v))
 
         count = len(self.segments)
-        if self.blocks < 7 or count < 3:
+        if self.elapsed_blocks < 7 or count < 3:
             return
         recent = next(g for g in self.groups if g[-1] == count - 1)
         if len(self.groups) > 1:
             # With competing speakers require a sustained majority turn.
-            if self.blocks < 10 or len(recent) / count < 0.60 or recent[-4:] != list(range(count - 4, count)):
+            if self.elapsed_blocks < 10 or len(recent) / count < 0.60 or recent[-4:] != list(range(count - 4, count)):
                 return
         self.profile = self.models.vector(np.concatenate([self.segments[i][0] for i in recent]))
         self.vad = None
+
+
+class SpeakerWorker:
+    """Keep the single active call's Torch and ONNX state in a dedicated CPU process."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.proc = subprocess.Popen(
+            [os.environ.get("DUO_SPEAKER_PYTHON", sys.executable), "-u", __file__],
+            env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.request("ready")
+
+    def request(self, command, data=None):
+        with self.lock:
+            self.proc.stdin.write(json.dumps([command, data]) + "\n")
+            self.proc.stdin.flush()
+            line = self.proc.stdout.readline()
+        if not line:
+            raise OSError("声纹进程已退出")
+        result = json.loads(line)
+        if "error" in result:
+            raise ValueError(result["error"])
+        return result
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(timeout=10)
+
+
+def run_worker():
+    models = SpeakerModels(os.environ["DUO_CAM_MODEL"], os.environ["DUO_VAD_MODEL"])
+    gate = None
+    for line in sys.stdin:
+        command, data = json.loads(line)
+        result = {}
+        try:
+            if command == "start":
+                gate = SpeakerGate(models, enroll(models, base64.b64decode(data)) if data is not None else None)
+            elif command == "accept":
+                result = dict(allowed=gate.accept(data), locked=gate.profile is not None, expired=gate.expired)
+            elif command == "end":
+                gate = None
+        except ValueError as exc:
+            result = dict(error=str(exc))
+        print(json.dumps(result), flush=True)
+
+
+if __name__ == "__main__":
+    run_worker()

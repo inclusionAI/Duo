@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from vllm_omni.engine.duplex.contracts import duplex_resource_request_belongs_to_session
 from vllm_omni.engine.duplex.plugin import DuplexDataPlane, DuplexDataPlaneContext
 
-from .av_output import encode_av_chunk
+from .av_output import encode_av_chunk, latent_clock
 from .trace import trace
 
 
@@ -19,6 +19,7 @@ class PendingChunk:
     clean: bool = False
     decoded: dict | None = None
     codec_received: bool = False
+    next_latent: int = 0
     emitted: bool = False
     clean_metadata: dict | None = None
     codec_metadata: dict | None = None
@@ -129,10 +130,34 @@ class DuoDataPlane(DuplexDataPlane):
             elif output.stage_id == self.codec_stage_id:
                 if pending.codec_received or pending.decoded is not None:
                     raise ValueError("Duplicate codec chunk")
-                pending.codec_received = True
                 # Official IPC attaches shared-memory ownership to tensor
                 # storage. Encoding copies into bytes; no raw view escapes.
                 payload = mm.get("payload", mm)
+                part = meta.get("latent_index")
+                if part is not None:
+                    if (
+                        not deferred
+                        or meta.get("codec_mode") != "duo_5_17"
+                        or owner.next_publish != state.next_block
+                        or pending.next_latent != part
+                        or len(payload["packets"]) != 1
+                    ):
+                        raise ValueError("Unexpected or out-of-order codec latent")
+                    item = payload["packets"][0]
+                    expected = latent_clock(state.next_block, part)
+                    video = item["payload"]["video"]
+                    if (
+                        item["metadata"]["block"] != state.next_block
+                        or any(item["metadata"].get(k) != v for k, v in expected.items())
+                        or video["chunk_index"] != state.next_block
+                        or any(video.get(k) != v for k, v in expected.items() if k not in ("fps", "sample_rate"))
+                        or getattr(output, "finished", part == 4) != (part == 4)
+                    ):
+                        raise ValueError("Mismatched codec latent")
+                    pending.next_latent += 1
+                elif pending.next_latent:
+                    raise ValueError("Cannot mix codec latents and whole blocks")
+                pending.codec_received = part is None or part == 4
                 if meta.get("codec_mode") == "duo_5_17":
                     owner = getattr(state, "owner", None)
                     if owner is None:
@@ -156,7 +181,10 @@ class DuoDataPlane(DuplexDataPlane):
                         # keep the orchestration loop free for stage dispatch.
                         target.decoded = packet["payload"]
                         target.codec_metadata = dict(meta, **clock, decode_source_block=state.next_block)
-                        trace("codec_complete", target_state)
+                        if pending.codec_received:
+                            trace("codec_complete", target_state)
+                        else:
+                            trace("codec_latent", target_state, latent_index=part)
                 else:
                     pending.decoded = encode_av_chunk(payload, meta)
                     pending.codec_metadata = dict(meta)
@@ -186,8 +214,9 @@ class DuoDataPlane(DuplexDataPlane):
                 if (not current.clean and not deferred) or current.decoded is None or current.emitted:
                     continue
                 chunk = self.states[rid]
-                current.emitted = True
                 packet, current.decoded = current.decoded, None
+                complete = packet["video"].get("chunk_complete", True)
+                current.emitted = complete
                 packet["video"]["timings"] = dict(
                     realization_latent=current.latent_metadata,
                     realization_clean=current.clean_metadata,
@@ -195,25 +224,29 @@ class DuoDataPlane(DuplexDataPlane):
                     codec=current.codec_metadata,
                     published_ns=time.perf_counter_ns(),
                 )
-                trace("published", chunk)
-                chunk.busy = deferred and not current.clean
+                if complete:
+                    trace("published", chunk)
+                    chunk.busy = deferred and not current.clean
                 if owner is None:
                     chunk.next_block += 1
                     end_of_turn = True
                     root_id = rid
                     completed = []
                 else:
-                    if not deferred or current.clean:
+                    if complete and (not deferred or current.clean):
                         owner.inflight.pop(chunk.next_block)
                         owner.capacity.release()
-                    owner.next_publish += 1
-                    end_of_turn = not owner.inflight and not owner.busy and not result.get("pending_input_units", 0)
+                    if complete:
+                        owner.next_publish += 1
+                    end_of_turn = (
+                        complete and not owner.inflight and not owner.busy and not result.get("pending_input_units", 0)
+                    )
                     if current.codec_metadata.get("codec_mode") == "duo_5_17":
                         # A paced stream can be idle between observations.
                         # Only the model's explicit final block ends its response.
                         end_of_turn = end_of_turn and chunk.final
                     root_id = chunk.parent_request_id
-                    completed = [] if deferred and not current.clean else [rid]
+                    completed = [rid] if complete and (not deferred or current.clean) else []
                     response_id = getattr(context, "active_response_id", None)
                     if getattr(owner, "response_clock_id", "") != response_id:
                         owner.response_clock_id = response_id
@@ -223,7 +256,11 @@ class DuoDataPlane(DuplexDataPlane):
                     )
                     packet["audio_duration_is_cumulative"] = True
                 packet["video"]["action"] = "wait" if chunk.current_text == "<wait>" else "speak"
-                text = "" if chunk.current_text == "<wait>" else chunk.current_text
+                text = (
+                    ""
+                    if chunk.current_text == "<wait>" or packet["video"].get("latent_index", 0)
+                    else chunk.current_text
+                )
                 yield dict(
                     supported=True,
                     data_plane_request_id=root_id,
@@ -239,7 +276,7 @@ class DuoDataPlane(DuplexDataPlane):
                     runner_kv_backed=True,
                     **packet,
                 )
-                if owner is not None and deferred:
+                if complete and owner is not None and deferred:
                     # Runs after the session emitter consumed the AV packet.
                     # Keep the child registered until the later clean-only event.
                     owner.schedule.complete("published", chunk.next_block)

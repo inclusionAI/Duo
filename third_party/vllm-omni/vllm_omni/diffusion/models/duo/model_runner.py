@@ -99,3 +99,32 @@ class DuoModelRunner(DiffusionModelRunner):
 
     def reset_session(self, session_id):
         self.close_session(session_id)
+
+
+class DuoCodecRunner(DuoModelRunner):
+    """StepScheduler drives a single five-code VAE request, without a DiT sampler."""
+
+    def _supports_step_mode(self):
+        return callable(getattr(self.pipeline, "decode_latent", None))
+
+    def _execute_stepwise_core(self, scheduler_output, **kwargs):
+        from vllm_omni.diffusion.data import DiffusionOutput
+        from vllm_omni.diffusion.worker.utils import BatchRunnerOutput, RunnerOutput
+
+        states, _ = self._update_states(scheduler_output)
+        if len(states) != 1:
+            raise ValueError("SolarX streaming requires a single active codec request")
+        state = states[0]
+        try:
+            packet = self.pipeline.decode_latent(state)
+            state.step_index += 1
+            finished = state.step_index == 5
+            result = DiffusionOutput(output=packet, finished=finished, chunk_index=state.step_index - 1, total_chunks=5)
+        except Exception as exc:
+            finished = True
+            result = DiffusionOutput.from_exception(exc)
+        if finished:
+            self.release_step_requests([state.request_id])
+        return BatchRunnerOutput.from_list(
+            [RunnerOutput(request_id=state.request_id, step_index=state.step_index, finished=finished, result=result)]
+        )

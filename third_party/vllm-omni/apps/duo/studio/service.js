@@ -17,26 +17,76 @@ async function getJSON(path) {
 
 export const status = () => getJSON('status');
 
+export async function syncPresets() {
+  const res = await fetch(gatewayUrl('sync-personas'), {
+    method: 'POST',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(120000),
+  }).catch(() => {
+    throw Error('无法连接角色库，请稍后重试');
+  });
+  const result = await res.json().catch(() => null);
+  if (res.status === 409 || result?.status === 'busy')
+    throw Error('正在同步中，请稍后再试');
+  if (res.status === 404) throw Error('当前网关不支持同步角色库，请升级网关');
+  if (!res.ok || result?.status !== 'ok' || !result.summary)
+    throw Error(result?.message || '角色库同步失败，请稍后重试');
+
+  const presets = await loadPresets().catch(() => {
+    throw Error('同步已完成，角色列表刷新失败，请重试');
+  });
+  const { added, updated, removed, total_tracked } = result.summary;
+  const message = added || updated || removed
+    ? `同步完成：新增 ${added}，更新 ${updated}，删除 ${removed}`
+    : `已是最新（共 ${total_tracked} 个角色）`;
+  return { presets, message };
+}
+
 let defaultPreset;
 export async function loadPresets() {
-  const entries = Object.entries(await getJSON('presets'));
+  const [presets, thumbnails] = await Promise.all([
+    getJSON('presets'),
+    getJSON('portrait-thumbs/index.json').catch(() => ({})),
+  ]);
+  const entries = Object.entries(presets);
   if (!entries.length) throw Error('Duo 网关没有可用的角色预设');
   defaultPreset = entries[0][0];
   return entries.map(([key, fields]) => {
-    const { label, appearance, environment, initial_pose, system_prompt } =
-      fields;
+    const {
+      label,
+      orientation,
+      appearance,
+      environment,
+      voice,
+      initial_pose,
+      system_prompt,
+      prompt_input = system_prompt,
+    } = fields;
+    const filename = thumbnails?.[key];
+    const version = /^v1-[0-9a-f]{64}\.webp$/.test(filename) ? filename : null;
     return {
       id: 'preset:' + key,
+      thumbnail: version ? './portrait-thumbs/' + version : null,
       name: label || key,
       intro: environment || '',
-      image: './portraits/' + encodeURIComponent(key) + '.jpg',
+      prompt:
+        [appearance, environment, voice, initial_pose].filter(Boolean).join('\n') ||
+        system_prompt ||
+        '',
+      image: `./portraits/${encodeURIComponent(key)}.jpg${version ? '?v=' + version : ''}`,
       setup: {
         preset: key,
-        orientation: 'portrait',
+        orientation: orientation === 'landscape' ? 'landscape' : 'portrait',
         image: '',
-        ...(system_prompt
-          ? { prompt_mode: 'system', system_prompt }
-          : { prompt_mode: 'fields', appearance, environment, initial_pose }),
+        ...(prompt_input
+          ? { prompt_mode: 'system', system_prompt: prompt_input }
+          : {
+              prompt_mode: 'fields',
+              appearance,
+              environment,
+              voice,
+              initial_pose,
+            }),
       },
     };
   });
@@ -86,8 +136,57 @@ export const library = {
   saveCall: (c) => query('calls', (s) => s.put(c), true),
   deleteCall: (id) => query('calls', (s) => s.delete(id), true),
 };
-export const trackNames = ['双人同框合拍', '角色纯净原画', '我的输入原片'];
-const filenames = ['comparison', 'output', 'input'];
+export async function listCalls(people) {
+  const [rows, local] = await Promise.all([
+    getJSON('recordings'),
+    library.calls().catch(() => []),
+  ]);
+  const cached = new Map(local.map((c) => [c.id, c]));
+  return rows.map((row) => {
+    const prev = cached.get(row.id);
+    const personaId = row.persona_id || prev?.personaId;
+    const p = people.find((item) => item.id === personaId);
+    return {
+      id: row.id,
+      personaId,
+      date: row.created_at * 1000,
+      name:
+        row.name ||
+        prev?.name ||
+        new Date(row.created_at * 1000).toLocaleString('zh-CN'),
+      image: p?.image || prev?.image || '',
+      thumbnail: p?.thumbnail || null,
+      intro: p?.intro || prev?.intro || '',
+      duration: (row.output_frames || row.input_frames || 0) / 24,
+      pending: !['done', 'failed'].includes(row.status),
+      failed: row.status === 'failed',
+    };
+  });
+}
+
+export async function removeCall(id) {
+  await request(recordingPath(id), { method: 'DELETE' });
+  await library.deleteCall(id).catch(() => {});
+}
+
+export async function decideCall(id, control, decision) {
+  const res = await request(recordingPath(id) + '/decision', {
+    method: 'PUT',
+    keepalive: true,
+    signal: AbortSignal.timeout(2500),
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Recording-Control': control,
+    },
+    body: JSON.stringify({ decision }),
+  });
+  const confirmation = await res.json();
+  if (confirmation.id !== id || confirmation.decision !== decision)
+    throw Error('未收到挂断确认');
+}
+
+export const trackNames = ['双人同框合拍', '角色纯净原画', '我的输入原片', '输出小窗'];
+const filenames = ['comparison', 'output', 'input', 'pip'];
 
 export function portraitData(img, format) {
   const photo = document.createElement('canvas');
@@ -108,13 +207,16 @@ export async function setup(person) {
   const image = portraitData(img, 'image/jpeg').split(',')[1];
   if (image.length > 4 * 1024 * 1024)
     throw Error('参考图过大，请换一张较小的照片');
+  const width = img.naturalWidth || img.width;
+  const height = img.naturalHeight || img.height;
   return {
     // A valid preset key is required even when the image and fields override it.
     preset: defaultPreset,
-    orientation: 'portrait',
+    orientation: width > height ? 'landscape' : 'portrait',
     prompt_mode: 'fields',
     image,
-    appearance: `你叫${person.name}，外貌和服装与参考图一致。与用户面对面交谈，风格为${person.vibe}。${person.intro}`,
+    appearance: `你叫${person.name}，外貌和服装与参考图一致。${person.intro}`,
+    voice: person.vibe?.trim() || undefined,
     environment: '保留参考图中的场景、光线与构图，背景稳定。',
     initial_pose: '从参考图中的姿势开始，面向镜头，自然地倾听和回应。',
   };
@@ -137,20 +239,28 @@ export async function waitForRecording(id, signal) {
 export async function prepareReplay(id, signal) {
   const info = await waitForRecording(id, signal);
   if (info.status === 'failed' || info.error) throw Error('录像保存失败');
-  if (!info.output_blocks || !info.input_blocks)
-    throw Error('通话太短，没有完整的回放');
   const sizes = await Promise.all(
     filenames.map(async (_, i) => {
-      const res = await request(clipPath(id, i), {
-        method: 'HEAD',
+      // The Studio proxy returns Content-Length: 0 for HEAD, even for valid MP4s.
+      const res = await fetch(gatewayUrl(clipPath(id, i)), {
+        headers: { Range: 'bytes=0-0' },
         signal,
+        cache: 'no-store',
       });
-      return Number(res.headers.get('content-length'));
+      res.body?.cancel().catch(() => {});
+      if (res.status === 404 || res.status === 416) return 0;
+      if (!res.ok) throw Error('无法读取录像');
+      const bytes =
+        res.status === 206
+          ? res.headers.get('content-range')?.split('/')[1]
+          : res.headers.get('content-length');
+      if (!Number(bytes)) throw Error('无法确认录像大小，请重新加载');
+      return Number(bytes);
     }),
   );
   return {
     sizes,
-    duration: info.output_frames / 24,
+    duration: (info.output_frames || info.input_frames || 0) / 24,
     partial: info.partial,
   };
 }
@@ -163,13 +273,17 @@ export async function getClip(id, i) {
 export async function downloadPackage(call) {
   const entries = await Promise.all(
     trackNames.map(async (name, i) => {
+      if (!call.sizes[i]) return null;
       const blob = await getClip(call.id, i);
       return [name + '.mp4', new Uint8Array(await blob.arrayBuffer())];
     }),
   );
-  const zip = new Blob([zipSync(Object.fromEntries(entries), { level: 0 })], {
-    type: 'application/zip',
-  });
+  const zip = new Blob(
+    [zipSync(Object.fromEntries(entries.filter(Boolean)), { level: 0 })],
+    {
+      type: 'application/zip',
+    },
+  );
   const url = URL.createObjectURL(zip);
   const a = document.createElement('a');
   a.href = url;

@@ -6,12 +6,17 @@ protocol, calibration tools, SolarX tables, and two reference-image presets.
 It does not include model checkpoints, captured conversations, credentials,
 compiled CUDA libraries or a Python environment.
 
+For **Duo 1.2**, follow [Install](#install), then use the
+[Duo 1.2 bundle instructions](../third_party/vllm-omni/apps/duo/README.md#duo-12-bundles).
+The updated base includes Intent, the serving protocol, ASR and the codecs.
+Skip the manual Duo 1.0 assembly and preparation steps below.
+
 ## Required artifacts
 
 | Item | Source |
 | --- | --- |
 | Streaming engine, gateway and launch preparation | This branch, under `third_party/vllm-omni` |
-| Current Intent serving receipt | `configs/intent/serving.protocol.json` |
+| Duo 1.0 Intent serving receipt | `configs/intent/serving.protocol.json` |
 | Two demo images, descriptions and reference tensors | `third_party/vllm-omni/apps/duo/assets/personas` |
 | Dependency versions for the serving stack | `requirements-serving.txt` and the bundled source requirements |
 | Base transformer, Intent base and adapter, video/audio codecs, ASR | Compatible model release packages |
@@ -25,10 +30,9 @@ compiled CUDA libraries or a Python environment.
 **Download complete model repositories, not only tensor files.** The official
 codec loader executes the model package's `auto_map.AutoModel` implementation.
 A codec folder containing only `model.safetensors` cannot be loaded by itself.
-Duo codec weights use the separately downloaded public configs and Python
-files listed under [Arrange the model files](#arrange-the-model-files). The serving receipt in this branch matches the current Intent
-adapter/tokenizer; use the [protocol tool](model-configuration.md) for another
-compatible release.
+Duo 1.0 codec weights use the separately downloaded public configs and Python
+files listed under [Arrange the model files](#arrange-the-model-files). For other releases, see
+[Model compatibility](model-configuration.md).
 
 ## Install
 
@@ -68,6 +72,8 @@ export PATH="$PWD/.venv-engine/bin:$PATH"
 An already installed `ffmpeg` can be used directly instead of creating the link.
 
 ## Arrange the model files
+
+The following steps apply to the Duo 1.0 layout.
 
 Choose local directories for the model downloads and the assembled serving
 layout. All paths and ports in this guide are examples, not host requirements.
@@ -184,6 +190,8 @@ transformer weights need to be downloaded for this codec preparation.
 
 ## Prepare and start
 
+This example uses the Duo 1.0 layout assembled above.
+
 Set `MODEL_ROOT` to the assembled layout above and the next three paths to
 the downloaded model components. The remaining inputs come from this branch. The runtime must be a new directory outside
 the checkout; recordings should use a writable persistent directory.
@@ -279,3 +287,13 @@ YAML, session JSON, `environment.sh`, `serve.sh` and `run-web.sh`; save the
 command, selected versions and model identities for the deployment. Private
 SSH credentials, recorded calls and machine-specific recovery scripts should
 remain outside the public checkout.
+
+## Optional Studio gallery sync
+
+To enable gallery sync, set `DUO_PERSONA_SYNC_SOURCE` to a trusted local
+JSONL file and `DUO_HOT_PERSONAS_DIR` to a dedicated mirror directory
+before starting the gateway. Each record needs an `id` and an absolute
+`image_path`. The `name` and `prompt` fields are optional.
+
+**Sync removes entries in the mirror that are absent from the index.**
+Keep the index, source images and other files outside the mirror.

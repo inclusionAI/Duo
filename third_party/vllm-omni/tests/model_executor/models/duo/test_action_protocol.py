@@ -33,7 +33,6 @@ def test_assistant_bigram_penalty_skips_user_tokens_and_wait_boundaries():
     assert logits[0, 3] == -2
     assert torch.count_nonzero(logits) == 1
 
-
 def test_assistant_repeat_memory_survives_waits_but_respects_kv_eviction():
     from vllm_omni.model_executor.models.duo.token_mask import assistant_bigram_pairs
 
@@ -43,12 +42,30 @@ def test_assistant_repeat_memory_survives_waits_but_respects_kv_eviction():
     assert assistant_bigram_pairs(speech, {3837}, set(), first_retained_block=638) == [(5, 6)]
 
 
-def test_spoken_repetition_penalty_only_changes_speaking_rows():
-    from vllm_omni.model_executor.models.duo.token_mask import apply_spoken_repetition_penalty
+@pytest.mark.parametrize(
+    "text,expected",
+    [("你觉得呢？  ", 0.5), ("Ready?\n", 0.5), ("", 0.0), ("好。", 0.0), ("什么？\n等一下", 0.0)],
+)
+def test_question_speak_bias_uses_current_chunk_suffix(text, expected):
+    from vllm_omni.model_executor.models.duo.token_mask import question_speak_bias
 
-    logits = torch.tensor([[0.0, 2.2, -2.0], [0.0, 2.2, -2.0]])
-    last_tokens = torch.tensor([4, 3])
-    config = torch.tensor([[1, 4, 3, 4, 0], [1, 4, 3, 4, 0]])
-    targets = torch.tensor([[0, 1], [0, 2], [1, 1], [1, 2]])
-    apply_spoken_repetition_penalty(logits, last_tokens, config, targets, torch.full((4,), 1.1))
-    torch.testing.assert_close(logits, torch.tensor([[0.0, 2.0, -2.2], [0.0, 2.2, -2.0]]))
+    assert question_speak_bias(text, 0.5) == expected
+    assert question_speak_bias(text, 0.0) == 0.0
+
+
+def test_question_bias_only_affects_initial_action_in_mixed_batch():
+    # WAIT=2, SPEAK=3, EOS=1. Include a body token, a forced wait and a partial prefill.
+    config = torch.tensor([[n, 4, 2, 3, 1] for n in (0, 0, 0, 1, 0, 0, -1)] + [[-1, 0, 0, 0, 0]])
+    logits = torch.zeros(8, 10)
+    logits[:, 2] = 2.25
+    logits[:, 3] = 2.0
+    logits[2, 2] = 3.0  # A strong WAIT still wins.
+    logits[4, 7] = 2.375  # Compare the biased score before invalid-action fallback.
+    logits[5, 7] = 3.0
+    logits[7, 1:] = -float("inf")  # Pre-filled WAIT has no action config.
+    original = logits.clone()
+    bias = torch.tensor([0.5, 0, 0.5, 0.5, 0.5, 0.5, 0.5, 0])
+    normalize_action_logits(logits, torch.tensor([9] * 8), config, speak_bias=bias)
+    assert logits.argmax(-1).tolist() == [3, 2, 2, 2, 3, 2, 2, 0]
+    torch.testing.assert_close(logits[[1, 3, 6, 7]], original[[1, 3, 6, 7]])
+    assert logits[0, 3] == 2.5

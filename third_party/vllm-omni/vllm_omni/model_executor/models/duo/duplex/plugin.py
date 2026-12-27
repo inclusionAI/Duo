@@ -12,6 +12,7 @@ import json
 import os
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -25,13 +26,203 @@ from vllm_omni.engine.duplex.contracts import DuplexAppendPlan
 from vllm_omni.engine.duplex.plugin import DuplexModelPlugin, DuplexRuntimeConfigError, PartialStageForward
 from vllm_omni.model_executor.models.duo.frame_v5 import NativeFrameV5Serializer
 from vllm_omni.model_executor.models.duo.h50_connector import H50Connector
-from vllm_omni.model_executor.models.duo.token_mask import assistant_bigram_pairs, forbidden_token_ids
+from vllm_omni.model_executor.models.duo.token_mask import (
+    assistant_bigram_pairs,
+    forbidden_token_ids,
+    question_speak_bias,
+)
 from vllm_omni.model_executor.stage_input_processors.duo import multimodal_payload
 
+from ..asr_language import LanguagePrior
+from .blank_wait import BlankWaitGuard
 from .data_plane import DuoDataPlane
 from .scheduling import DuoPhaseSchedule
 from .session import DuoChunkState, DuoInputBuffer, DuoSessionState
-from .trace import trace
+from .trace import emit_trace_event, trace
+
+_ASR_WIN4_MODE = "win4_auto_r0_nosystem"
+_ASR_VALID_MODES = frozenset((_ASR_WIN4_MODE, "overlap", "none"))
+_ASR_WIN4_MAX_HISTORY_CHUNKS = 3
+_ASR_TEXT_TAG = "<asr_text>"
+
+
+@dataclass(frozen=True, slots=True)
+class _AsrPresetSpec:
+    window_chunks: int
+    rollback_tokens: int
+    tail_silence_ms: int | None = None
+    first_utterance_tail_ms: int | None = None
+    conf_tail_ms: int | None = None
+    conf_margin: float | None = None
+    smart_punct_holdback: bool = False
+
+
+# Per-call selectable ASR presets.
+# All other parameters (language_bias, repetition_penalty, max_tokens, recheck,
+# length/empty/language guards) remain strictly identical to "default".
+# Existing 9 presets leave all optional fields None/False so their behavior is untouched.
+_ASR_PRESETS: dict[str, _AsrPresetSpec] = {
+    "default": _AsrPresetSpec(4, 0),
+    "rb1_w4": _AsrPresetSpec(4, 1),
+    "rb1_w10": _AsrPresetSpec(10, 1),
+    "rb1_w15": _AsrPresetSpec(15, 1),
+    "rb1_w20": _AsrPresetSpec(20, 1),
+    "rb2_w4": _AsrPresetSpec(4, 2),
+    "rb2_w10": _AsrPresetSpec(10, 2),
+    "rb2_w15": _AsrPresetSpec(15, 2),
+    "rb2_w20": _AsrPresetSpec(20, 2),
+    "w10_rb0": _AsrPresetSpec(10, 0),
+    "rb1_w10_tail160": _AsrPresetSpec(10, 1, tail_silence_ms=160, smart_punct_holdback=True),
+    "rb1_w10_tail96": _AsrPresetSpec(10, 1, tail_silence_ms=96, smart_punct_holdback=True),
+    "rb1_w10_tail64": _AsrPresetSpec(10, 1, tail_silence_ms=64, smart_punct_holdback=True),
+    "rb1_w10_tail32": _AsrPresetSpec(10, 1, tail_silence_ms=32, smart_punct_holdback=True),
+    "rb1_w10_tail160_fastopen": _AsrPresetSpec(
+        10, 1, tail_silence_ms=160, first_utterance_tail_ms=256, smart_punct_holdback=True
+    ),
+    "rb1_w10_tail_conf": _AsrPresetSpec(
+        10, 1, tail_silence_ms=192, conf_tail_ms=96, conf_margin=2.0, smart_punct_holdback=True
+    ),
+    "rb2_w10_tail160": _AsrPresetSpec(10, 2, tail_silence_ms=160, smart_punct_holdback=True),
+}
+
+
+def _is_droppable_silent_punct(text: str) -> bool:
+    """True when text is pure non-question punctuation (keeps trailing ?/？ so question_speak_bias still fires)."""
+    stripped = text.strip()
+    return bool(stripped) and not any(ch.isalnum() for ch in stripped) and not stripped.endswith(("?", "？"))
+
+
+def _measure_trailing_silence_ms(
+    vad_backend,
+    chunk_audio: np.ndarray,
+    vad_state,
+    *,
+    threshold: float = 0.5,
+) -> tuple[int, object]:
+    """Run Silero VAD frame-by-frame across one 16 kHz chunk and return trailing silence ms."""
+    frame_samples = int(getattr(vad_backend, "frame_samples", 512))
+    sample_rate_hz = int(getattr(vad_backend, "sample_rate_hz", 16000))
+    frame_ms = round(frame_samples * 1000 / sample_rate_hz)
+    state = vad_backend.new_state() if vad_state is None else vad_state
+    audio = np.asarray(chunk_audio, dtype=np.float32).reshape(-1)
+    n_frames = audio.size // frame_samples
+    trailing_frames = 0
+    for idx in range(n_frames):
+        frame = audio[idx * frame_samples : (idx + 1) * frame_samples]
+        prob, state = vad_backend.infer(frame, state)
+        if float(prob) < threshold:
+            trailing_frames += 1
+        else:
+            trailing_frames = 0
+    return trailing_frames * frame_ms, state
+
+
+def _last_content_token_logprob_margin(completion, tokenizer) -> float | None:
+    """Return top1 - top2 logprob margin for the last non-special, non-period content token."""
+    token_ids = getattr(completion, "token_ids", None)
+    logprobs = getattr(completion, "logprobs", None)
+    if not token_ids or not logprobs:
+        return None
+    special_ids = set(getattr(tokenizer, "all_special_ids", ()) or ()) if tokenizer is not None else set()
+    limit = min(len(token_ids), len(logprobs))
+    for idx in range(limit - 1, -1, -1):
+        tid = token_ids[idx]
+        if tid in special_ids:
+            continue
+        if tokenizer is not None:
+            piece = tokenizer.decode([tid])
+            if not piece or not piece.strip("。．. \t\r\n"):
+                continue
+        lp_dict = logprobs[idx]
+        if not isinstance(lp_dict, Mapping) or len(lp_dict) < 2:
+            return None
+        chosen = lp_dict.get(tid)
+        if chosen is not None:
+            others = [entry.logprob for key, entry in lp_dict.items() if key != tid]
+            if not others:
+                return None
+            return float(chosen.logprob - max(others))
+        vals = sorted((entry.logprob for entry in lp_dict.values()), reverse=True)
+        return float(vals[0] - vals[1])
+    return None
+
+
+def _norm_asr_text(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _split_asr_tokens(tokenizer, text: str) -> list[str]:
+    """Split text into UTF-8-safe Qwen3-ASR BPE token strings (merging split byte tokens)."""
+    if not text:
+        return []
+    ids = tokenizer.encode(text, add_special_tokens=False)
+    tokens: list[str] = []
+    buf: list[int] = []
+    for tid in ids:
+        buf.append(tid)
+        piece = tokenizer.decode(buf)
+        if "\ufffd" not in piece:
+            if piece:
+                tokens.append(piece)
+            buf.clear()
+    if buf:
+        piece = tokenizer.decode(buf).replace("\ufffd", "")
+        if piece:
+            tokens.append(piece)
+    return tokens
+
+
+def _split_holdback_tokens(tokenizer, text: str, k: int) -> tuple[str, str]:
+    """Hold back the last k UTF-8-safe Qwen BPE tokens from text."""
+    if not text or k <= 0:
+        return text, ""
+    if tokenizer is None:
+        raise DuplexRuntimeConfigError("ASR token rollback requires asr_tokenizer to be configured")
+    tokens = _split_asr_tokens(tokenizer, text)
+    if len(tokens) <= k:
+        return "", text
+    return "".join(tokens[:-k]), "".join(tokens[-k:])
+
+
+def _parse_qwen3_asr_header(raw_text: str) -> tuple[str, str]:
+    """Return (header_with_tag, language_name) when raw_text carries a usable language header."""
+    if _ASR_TEXT_TAG not in raw_text:
+        return "", ""
+    head = raw_text.split(_ASR_TEXT_TAG, 1)[0]
+    parts = head.strip().split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "language":
+        return "", ""
+    lang = parts[1].strip()
+    if not lang or lang.lower() == "none":
+        return "", ""
+    return f"{head}{_ASR_TEXT_TAG}", lang
+
+
+def _asr_pair_boundary(previous: str, joint: str) -> int:
+    """Find the committed prefix in a two-chunk decode, keeping original text offsets."""
+    old = [c.casefold() for c in previous if c.isalnum()]
+    offsets = [i for i, c in enumerate(joint) if c.isalnum()]
+    n = len(old)
+    if not n or not offsets:
+        return 0
+    # Allow one edit per three characters, capped at two. Prefer the original
+    # length on ties. Keep the full text on a poor match.
+    budget = min(2, n // 3)
+    new = [joint[i].casefold() for i in offsets[: n + budget]]
+    if new[:n] == old:
+        end = n
+    elif budget and len(new) >= n - budget:
+        row = list(range(len(new) + 1))
+        for i, a in enumerate(old, 1):
+            prev, row = row, [i]
+            for j, b in enumerate(new, 1):
+                row.append(min(row[-1] + 1, prev[j] + 1, prev[j - 1] + (a != b)))
+        end = min(range(n - budget, len(row)), key=lambda j: (row[j], abs(j - n)))
+        if row[end] > budget:
+            return 0
+    else:
+        return 0
+    return len(joint) if end == len(offsets) else offsets[end - 1] + 1
 
 
 def _new_asr_text(previous: str, current: str) -> str:
@@ -47,9 +238,11 @@ def _new_asr_text(previous: str, current: str) -> str:
 
 class DuoDuplexPlugin(DuplexModelPlugin):
     plugin_id = "duo"
+    language_prior: LanguagePrior | None = None
+    asr_tokenizer = None
+    asr_vad = None
     pipelined_input_limit = 3
     private_runtime_config_keys = frozenset({"reference", "adapter_path", "model", "assistant_description"})
-    _default_spoken_repetition_penalty = 1.1
 
     def __init__(self, encode_audio):
         self.data_plane = DuoDataPlane()
@@ -108,7 +301,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
         if not frames:
             return None
         block_frames = self._frames_per_block()
-        target_size = self.options.get("camera_frame_size", (320, 384))
+        target_size = self.options.get("camera_frame_size")
         target_size = tuple(target_size) if target_size is not None else None
 
         async def prepare():
@@ -178,16 +371,28 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                     raise DuplexRuntimeConfigError("Server must set VLLM_OMNI_DUO_SESSION_CONFIG")
                 self.options = json.loads(Path(path).read_text())
                 self._realization_inference_steps()
+                if not 0 <= self.options.get("intent_question_speak_bias", 0.5) < float("inf"):
+                    raise ValueError("intent_question_speak_bias must be finite and nonnegative")
                 penalty = self.options.get("intent_output_repeat_penalty", 0.0)
                 if not 0 <= penalty <= 10:
                     raise ValueError("intent_output_repeat_penalty must be between 0 and 10")
-                spoken_penalty = self.options.get(
-                    "intent_spoken_repetition_penalty", self._default_spoken_repetition_penalty
-                )
+                spoken_penalty = self.options.get("intent_spoken_repetition_penalty", 1.1)
                 if not 1.0 <= spoken_penalty < float("inf"):
                     raise ValueError("intent_spoken_repetition_penalty must be finite and at least 1.0")
                 from transformers import AutoProcessor, AutoTokenizer
 
+                asr_tokenizer_path = self.options.get("asr_tokenizer")
+                if asr_tokenizer_path:
+                    self.asr_tokenizer = await asyncio.to_thread(AutoTokenizer.from_pretrained, asr_tokenizer_path)
+                if biases := self.options.get("asr_language_bias"):
+                    if self.asr_tokenizer is None:
+                        raise DuplexRuntimeConfigError("asr_language_bias requires asr_tokenizer")
+                    self.language_prior = LanguagePrior(self.asr_tokenizer, *biases)
+                asr_vad_model = self.options.get("asr_vad_model") or os.environ.get("DUO_VAD_MODEL")
+                if asr_vad_model:
+                    from vllm_omni.engine.duplex.vad import SileroVADBackend
+
+                    self.asr_vad = await asyncio.to_thread(SileroVADBackend, asr_vad_model)
                 self.tokenizer = await asyncio.to_thread(AutoTokenizer.from_pretrained, self.options["tokenizer"])
                 if self.options.get("intent_protocol_manifest"):
                     from ..frame_v5 import bind_intent_protocol
@@ -210,6 +415,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 if model_config is None:
                     raise DuplexRuntimeConfigError("Realization requires its Intent model configuration")
                 self.max_rows = model_config.max_model_len
+                self.c2_clock_off = getattr(model_config.hf_config, "intent_c2_clock_off", None) is not None
                 self.intent_position_limit = model_config.hf_config.text_config.max_position_embeddings
                 self.eos = self.tokenizer.convert_tokens_to_ids("<|im_end|>")
                 period_ids = self.tokenizer.encode("。", add_special_tokens=False)
@@ -271,14 +477,30 @@ class DuoDuplexPlugin(DuplexModelPlugin):
         seed = (config.extra_body or {}).get("realization_seed", current.get("generation_seed"))
         if seed is not None and (type(seed) is not int or not 0 <= seed <= 2**32 - 1):
             raise DuplexRuntimeConfigError("Realization seed must be an integer between 0 and 4294967295")
+        extra = config.extra_body or {}
+        asr_preset = extra.get("realization_asr_preset", current.get("asr_preset", "default"))
+        if asr_preset is None:
+            asr_preset = "default"
+        if not isinstance(asr_preset, str) or asr_preset not in _ASR_PRESETS:
+            raise DuplexRuntimeConfigError(f"Unsupported realization_asr_preset: {asr_preset!r}")
+        if _ASR_PRESETS[asr_preset].tail_silence_ms is not None and self.asr_vad is None:
+            raise DuplexRuntimeConfigError(
+                f"ASR preset {asr_preset!r} requires asr_vad_model (Silero VAD) to be configured"
+            )
+        deferred = self.options.get("realization_defer_clean_until_codec", False) and extra.get(
+            "realization_defer_clean_until_codec", True
+        )
         return {
+            "asr_preset": asr_preset,
+            "latent_stream": self.options.get("latent_stream", False)
+            and deferred
+            and extra.get("duo_latent_stream") is True,
             "generation_seed": seed,
             "media_reset_generation": generation,
             "wait_until_block": (config.extra_body or {}).get(
                 "realization_wait_until_block", current.get("wait_until_block", 0)
             ),
-            "defer_clean": self.options.get("realization_defer_clean_until_codec", False)
-            and (config.extra_body or {}).get("realization_defer_clean_until_codec", True),
+            "defer_clean": deferred,
             "native_intent": True,
             "realization_conditioning": realization_conditioning,
             "persona_id": (config.extra_body or {}).get("realization_persona_id"),
@@ -336,6 +558,9 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                     "realization_defer_clean_until_codec": runtime_config.get("defer_clean", False),
                     "realization_prewarm_text_graphs": runtime_config.get("prewarm_text_graphs", False),
                 }
+            if runtime_config.get("latent_stream") and stage_id == self.codec_stage_id:
+                value.num_inference_steps = 5
+                value.extra_args = {**(value.extra_args or {}), "duo_latent_stream": True}
             if stage_id == self.asr_stage_id:
                 value.detokenize = True
                 value.output_kind = RequestOutputKind.FINAL_ONLY
@@ -356,6 +581,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
         state.first_utterance_seen = state.first_utterance_complete = False
         state.waiting_for_user = self.options.get("wait_for_user_speech", False)
         state.prefilled_wait = False
+        state.blank_wait = BlankWaitGuard(self.options.get("intent_blank_wait_threshold", 4))
         state.media_reset_generation = runtime_config.get("media_reset_generation", 0)
         state.reset_media_cache = False
         state.generation_seed = runtime_config.get("generation_seed")
@@ -373,8 +599,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             state.description = json.loads((folder / "description.json").read_text())
             state.reference = torch.load(folder / "reference.pt", map_location="cpu", weights_only=True)
             message_file = folder / "system_message.txt"
-            if message_file.is_file():
-                system_message = message_file.read_text()
+            system_message = message_file.read_bytes().decode() if message_file.is_file() else None
             trace("persona_applied", state, reference_shape=list(state.reference.shape))
         state.native_turns.clear()
         state.recent_assistant_speech.clear()
@@ -390,6 +615,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             assistant_description=state.description,
             system_prompt=self.options.get("system_prompt", ""),
             system_message=system_message,
+            prompt_version=self.options.get("intent_system_prompt_version", "v2"),
             total_frames=self.max_rows * self._frames_per_block(),
             duo_legacy=self.duo_legacy,
             grid_only=self.options.get("frame_v5_grid_only", True),
@@ -464,7 +690,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                     kwargs["payload"].get("video_frames") or [],
                     self._frames_per_block(),
                     state.last_frames,
-                    self.options.get("camera_frame_size", (320, 384)),
+                    self.options.get("camera_frame_size"),
                 )
             else:
                 rgb = await preparation
@@ -481,22 +707,33 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             raise
 
     @staticmethod
-    def _prepare_camera_frames(frames, block_frames, last_frames, target_size=(320, 384)):
+    def _prepare_camera_frames(frames, block_frames, last_frames, target_size=None):
         """Decode owned camera observations without mutating session state."""
         decoded = []
+        chunk_size = tuple(target_size) if target_size is not None else None
         for encoded in frames[-block_frames:]:
             if encoded.startswith("data:"):
                 encoded = encoded.split(",", 1)[1]
             with Image.open(io.BytesIO(pybase64.b64decode(encoded, validate=True))) as image:
                 image = image.convert("RGB")
-                if target_size is not None:
-                    image = image.resize(target_size)
+                if chunk_size is None:
+                    chunk_size = image.size
+                elif image.size != chunk_size:
+                    image = image.resize(chunk_size)
                 decoded.append(np.asarray(image).copy())
         if decoded:
             return np.stack([decoded[0]] * (block_frames - len(decoded)) + decoded)
         if last_frames is not None:
             return last_frames.copy()
         raise DuplexRuntimeConfigError("The first Realization observation requires camera frames")
+
+    def _asr_mode(self) -> str:
+        mode = self.options.get("asr_mode")
+        if mode is not None:
+            if mode not in _ASR_VALID_MODES:
+                raise DuplexRuntimeConfigError(f"Unsupported asr_mode: {mode!r}")
+            return mode
+        return "overlap" if self.options.get("asr_overlap_previous_chunk", False) else "none"
 
     def plan_append(
         self,
@@ -524,14 +761,62 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             state = session_config["realization_session_state"]
             item_id = payload.get("realtime_item_id")
             input_samples = audio.size
+            asr_mode = self._asr_mode()
+            asr_preset = (
+                runtime_config.get("asr_preset", "default") if isinstance(runtime_config, Mapping) else "default"
+            )
+            spec = _ASR_PRESETS.get(asr_preset, _ASR_PRESETS["default"])
+            window_chunks, rollback_tokens = spec.window_chunks, spec.rollback_tokens
+            max_history_chunks = max(0, window_chunks - 1)
             overlap_item = None
-            if self.options.get("asr_overlap_previous_chunk", False) and item_id:
+            prefix = ""
+            recheck = False
+            if asr_mode == _ASR_WIN4_MODE:
                 items = session_config.get("input_items") or ()
-                previous = state.asr_previous_audio
-                state.asr_previous_audio = (item_id, audio)
-                if len(items) >= 2 and items[-1][0] == item_id and previous and previous[0] == items[-2][0]:
-                    overlap_item, previous_audio = previous
-                    audio = np.concatenate((previous_audio, audio))
+                win = state.asr_window
+                contiguous = (
+                    bool(item_id)
+                    and len(items) >= 2
+                    and items[-1][0] == item_id
+                    and bool(win.chunks)
+                    and win.chunks[-1][0] == items[-2][0]
+                )
+                if not contiguous and win.pending:
+                    win.clear()
+                # Do not force the first fragment's language or text on the next chunk.
+                recheck = self.language_prior is not None and contiguous and len(win.chunks) == 1
+                if recheck:
+                    audio = np.concatenate((win.chunks[0][1], audio))
+                elif contiguous and win.lang_prefix:
+                    prefix_body = "".join(text for _, _, text in win.chunks)
+                    if prefix_body.strip():
+                        prefix = win.lang_prefix + prefix_body
+                        audio = np.concatenate([chunk_audio for _, chunk_audio, _ in win.chunks] + [audio])
+                    elif rollback_tokens > 0 and win.pending:
+                        recheck = True
+                        audio = np.concatenate([chunk_audio for _, chunk_audio, _ in win.chunks] + [audio])
+                if not prefix and self.language_prior:
+                    self.language_prior.configure(sampling_params, state.asr_previous_language)
+                cur_logprobs = getattr(sampling_params, "logprobs", None)
+                if spec.conf_margin is not None and (cur_logprobs is None or cur_logprobs < 2):
+                    sampling_params.logprobs = 2
+                prompt_text = (
+                    "<|im_start|>system\n<|im_end|>\n"
+                    "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|><|im_end|>\n"
+                    f"<|im_start|>assistant\n{prefix}"
+                )
+            else:
+                if asr_mode == "overlap" and item_id:
+                    items = session_config.get("input_items") or ()
+                    previous = state.asr_previous_audio
+                    state.asr_previous_audio = (item_id, audio)
+                    if len(items) >= 2 and items[-1][0] == item_id and previous and previous[0] == items[-2][0]:
+                        overlap_item, previous_audio = previous
+                        audio = np.concatenate((previous_audio, audio))
+                prompt_text = (
+                    "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|>"
+                    "Please transcribe this speech.<|im_end|>\n<|im_start|>assistant\n"
+                )
             asr_timing = dict(
                 submitted_ns=time.perf_counter_ns(),
                 session_id=self.model_state_session_key(fence.session_id, fence.epoch),
@@ -545,14 +830,22 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             )
             return DuplexAppendPlan(
                 prompt={
-                    "prompt": (
-                        "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|>"
-                        "Please transcribe this speech.<|im_end|>\n<|im_start|>assistant\n"
-                    ),
+                    "prompt": prompt_text,
                     "multi_modal_data": {"audio": (audio, 16000)},
                     "additional_information": {
                         "realtime_item_id": item_id,
                         "realization_asr_overlap_item": overlap_item,
+                        "realization_asr_mode": asr_mode,
+                        "realization_asr_preset": asr_preset,
+                        "realization_asr_max_history_chunks": max_history_chunks,
+                        "realization_asr_rollback_tokens": rollback_tokens,
+                        "realization_asr_tail_silence_ms": spec.tail_silence_ms,
+                        "realization_asr_conf_tail_ms": spec.conf_tail_ms,
+                        "realization_asr_conf_margin": spec.conf_margin,
+                        "realization_asr_smart_punct_holdback": spec.smart_punct_holdback,
+                        "realization_asr_prefix": prefix,
+                        "realization_asr_recheck": recheck,
+                        "realization_asr_input_samples": input_samples,
                         "realization_asr_timing": asr_timing,
                     },
                 }
@@ -574,18 +867,20 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 payload.get("video_frames") or [],
                 block_frames,
                 state.last_frames,
-                self.options.get("camera_frame_size", (320, 384)),
+                self.options.get("camera_frame_size"),
             )
         history = session_config.get("conversation", [])
         user_text = []
         if state.next_block == 0 and runtime_config.get("initial_user_text"):
             user_text.append(runtime_config["initial_user_text"])
         input_items = session_config.get("input_items")
+        selected_ids: set = set()
         if input_items is not None:
             selected = [
                 (item_id, message) for item_id, message in input_items if item_id not in state.consumed_input_items
             ]
-            state.consumed_input_items.update(item_id for item_id, _ in selected)
+            selected_ids = {item_id for item_id, _ in selected}
+            state.consumed_input_items.update(selected_ids)
             observations = [message for _, message in selected]
         else:
             observations = history[state.history_cursor :]
@@ -601,11 +896,28 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                     for p in content
                     if p.get("type") in ("text", "input_text", "audio_url")
                 )
+        # In token-rollback ASR presets, a gated/silent chunk skips the ASR stage.
+        # Treat that silent chunk as end-of-window: flush held-back tokens to Intent
+        # and clear the ASR window so the next voiced chunk restarts from chunk 1.
+        intent_asr_preset = runtime_config.get("asr_preset", "default")
+        intent_spec = _ASR_PRESETS.get(intent_asr_preset, _ASR_PRESETS["default"])
+        flushed_transcript: str | None = None
+        if (
+            state.asr_window.pending
+            and not payload.get("is_speech")
+            and state.asr_window.last_asr_item_id not in selected_ids
+        ):
+            flushed_tail = _norm_asr_text(state.asr_window.pending)
+            state.asr_window.clear()
+            if flushed_tail and not (intent_spec.smart_punct_holdback and _is_droppable_silent_punct(flushed_tail)):
+                user_text.append(flushed_tail)
+                flushed_transcript = flushed_tail
         generation = runtime_config.get("media_reset_generation", 0)
         state.reset_media_cache = generation > state.media_reset_generation
         state.media_reset_generation = generation
-        ids = self.tokenizer.encode("\n".join(user_text), add_special_tokens=False)
-        has_text = any(text.strip() for text in user_text)
+        chunk_text = "\n".join(part for part in user_text if part)
+        ids = self.tokenizer.encode(chunk_text, add_special_tokens=False)
+        has_text = bool(chunk_text.strip())
         if self.options.get("wait_until_first_utterance_complete", False) and not runtime_config.get(
             "wait_until_block"
         ):
@@ -614,13 +926,20 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 # recognized speech, a full blank ASR chunk also releases the gate.
                 if has_text:
                     state.first_utterance_seen = True
-                if state.first_utterance_seen and (not has_text or not payload.get("is_speech")):
+                fast_open_ready = (
+                    intent_spec.first_utterance_tail_ms is not None
+                    and not state.asr_window.pending
+                    and state.asr_window.last_tail_item_id in selected_ids
+                    and (state.asr_window.last_tail_silence_ms or 0) >= intent_spec.first_utterance_tail_ms
+                )
+                if state.first_utterance_seen and (not has_text or not payload.get("is_speech") or fast_open_ready):
                     state.first_utterance_complete = True
                     state.waiting_for_user = False
         elif has_text:
             state.waiting_for_user = False
+        hold_blank = state.native_intent and state.blank_wait.begin_block(has_text=has_text)
         state.prefilled_wait = state.native_intent and (
-            state.waiting_for_user or state.next_block < runtime_config.get("wait_until_block", 0)
+            state.waiting_for_user or state.next_block < runtime_config.get("wait_until_block", 0) or hold_blank
         )
         if state.native_intent:
             sampling_params.allowed_token_ids = [self.eos] if state.prefilled_wait else None
@@ -630,7 +949,10 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             wait_id = self.tokenizer.convert_tokens_to_ids("<wait>")
             fragment.prompt["prompt_token_ids"].append(wait_id)
             fragment.expected_token_ids.append(wait_id)
-            trace("intent_opening_wait", state)
+            if hold_blank and state.blank_wait.seen_user:
+                trace("intent_blank_wait", state, waits=state.blank_wait.waits_after_reply)
+            else:
+                trace("intent_opening_wait", state)
         if state.native_intent:
             from ..native_window import intent_position_fits
 
@@ -654,6 +976,8 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             if drop:
                 where = [prefix - 1, prefix + drop]
                 pos = state.connector.select(where, [state.ledger[i] for i in where]).positions
+                if int(pos[0].min()) != int(pos[0].max()) or int(pos[1].min()) != int(pos[1].max()):
+                    raise DuplexRuntimeConfigError("Intent window cut must land on uniform text MRoPE positions")
                 state.native_rope_shift = int(pos[1].max() - pos[0].max()) - 1
                 del state.ledger[prefix : prefix + drop]
                 state.connector.remove_window_rows(prefix, drop)
@@ -683,6 +1007,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                     "limit": runtime_config.get("max_tokens", 128),
                     "wait": self.tokenizer.convert_tokens_to_ids("<wait>"),
                     "speak": self.tokenizer.convert_tokens_to_ids("<speak>"),
+                    "speak_bias": question_speak_bias(chunk_text, self.options.get("intent_question_speak_bias", 0.5)),
                     "eos": self.eos,
                 },
             }
@@ -696,9 +1021,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 if pairs:
                     sampling_params.extra_args["realization_action"]["output_repeat"] = (penalty, pairs)
                     trace("intent_output_repeat_penalty", state, strength=penalty, bigrams=len(pairs))
-            spoken_penalty = self.options.get(
-                "intent_spoken_repetition_penalty", self._default_spoken_repetition_penalty
-            )
+            spoken_penalty = self.options.get("intent_spoken_repetition_penalty", 1.1)
             if spoken_penalty > 1.0:
                 seen = {
                     token
@@ -714,14 +1037,24 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             sampling_params.extra_args = {
                 k: v for k, v in (sampling_params.extra_args or {}).items() if k != "realization_action"
             }
+        # Whole-turn evictions preserve the bootstrap boundary. Pass the
+        # offset on forced waits too, which carry no action sampling config.
+        if self.c2_clock_off:
+            sampling_params.extra_args["intent_first_user"] = len(state.serializer.prefix)
         state.fragment, state.expected = fragment, fragment.expected_token_ids
         prompt = fragment.prompt
         state.request_id = request_id
         state.busy, state.intent_done = True, False
         state.history_cursor, state.last_frames = len(history), rgb
         self.data_plane.bind_state(request_id, state)
-        trace("intent_condition_prepared", state, user_text_token_count=len(ids))
-        return DuplexAppendPlan(prompt=prompt)
+        trace(
+            "intent_condition_prepared",
+            state,
+            user_text_token_count=len(ids),
+            user_token_ids=ids,
+            user_text=chunk_text,
+        )
+        return DuplexAppendPlan(prompt=prompt, flushed_transcript=flushed_transcript)
 
     def commit_append_plan(self, request_id):
         state = self.data_plane.states.get(request_id)
@@ -788,8 +1121,13 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             outside_engine_ms=None if any(x is None for x in phases) else service_ms - sum(phases),
             **metrics,
         )
-        with open(path, "a") as stream:
-            stream.write(json.dumps(event) + "\n")
+        if (
+            self.language_prior
+            and not prompt["additional_information"].get("realization_asr_prefix")
+            and output.outputs
+        ):
+            event.update(self.language_prior.diagnostics(output.outputs[0]))
+        emit_trace_event(event, path=path)
 
     def user_transcript(self, *, stage_id, output, prompt, finished):
         if stage_id != self.asr_stage_id or not finished or not getattr(output, "outputs", None):
@@ -801,9 +1139,170 @@ class DuoDuplexPlugin(DuplexModelPlugin):
 
         # A fixed audio chunk is not an utterance boundary. Qwen3-ASR often
         # invents a final period on these short fragments; do not commit it.
-        text = _clean_qwen3_asr_transcript(_extract_completed_action_text(output)).rstrip("。．.")
-        if self.options.get("asr_overlap_previous_chunk", False):
-            info = prompt["additional_information"]
+        raw_gen = _extract_completed_action_text(output)
+        text = _clean_qwen3_asr_transcript(raw_gen).rstrip("。．.")
+        info = prompt.get("additional_information") if isinstance(prompt, Mapping) else None
+        asr_mode = info.get("realization_asr_mode") if isinstance(info, Mapping) else None
+        if asr_mode is None:
+            asr_mode = self._asr_mode()
+        if asr_mode == _ASR_WIN4_MODE and isinstance(info, Mapping):
+            chunk = self.data_plane.states.get(output.request_id)
+            if chunk is not None and chunk.fence == chunk.owner.fence:
+                win = chunk.owner.asr_window
+                item_id = info.get("realtime_item_id")
+                prefix = info.get("realization_asr_prefix") or ""
+                input_samples = int(info.get("realization_asr_input_samples") or 0)
+                max_history_chunks = int(info.get("realization_asr_max_history_chunks", _ASR_WIN4_MAX_HISTORY_CHUNKS))
+                rollback_tokens = int(info.get("realization_asr_rollback_tokens", 0))
+                tail_silence_ms = info.get("realization_asr_tail_silence_ms")
+                conf_tail_ms = info.get("realization_asr_conf_tail_ms")
+                conf_margin = info.get("realization_asr_conf_margin")
+                mm_audio = (prompt.get("multi_modal_data") or {}).get("audio")
+                chunk_audio = None
+                if item_id and input_samples > 0 and isinstance(mm_audio, tuple) and mm_audio:
+                    chunk_audio = np.asarray(mm_audio[0][-input_samples:], dtype="<f4").copy()
+                raw_tail = raw_gen.rsplit(_ASR_TEXT_TAG, 1)[-1]
+                raw_body = raw_tail.replace("</asr_text>", "").rstrip("。．.") if text else ""
+                finish_reason = getattr(output.outputs[0], "finish_reason", None)
+
+                if rollback_tokens <= 0:
+                    if not prefix or _ASR_TEXT_TAG in raw_gen:
+                        lang_prefix, _ = _parse_qwen3_asr_header(raw_gen)
+                        if info.get("realization_asr_recheck") and text:
+                            # Only ASR can revise the first chunk. Intent already consumed it.
+                            first_id, first_audio, first_body = win.chunks[0]
+                            cut = _asr_pair_boundary(first_body, raw_body)
+                            win.chunks[0] = (first_id, first_audio, raw_body[:cut])
+                            raw_body = raw_body[cut:]
+                            text = " ".join(raw_body.split())
+                            win.lang_prefix = lang_prefix
+                            if lang_prefix and any(c.isalnum() for c in text):
+                                language = self.language_prior.candidate(output.outputs[0])
+                                if language is not None:
+                                    chunk.owner.asr_previous_language = language
+                        elif not prefix or lang_prefix != win.lang_prefix:
+                            win.clear()
+                            if text:
+                                win.lang_prefix = lang_prefix
+                    # Allow one empty delta, never save audio under a missing header
+                    # or after a length-capped decode that could lock the prefix window.
+                    if (
+                        finish_reason == "length"
+                        or chunk_audio is None
+                        or not win.lang_prefix
+                        or (not text and win.chunks and not win.chunks[-1][2])
+                    ):
+                        win.clear()
+                    else:
+                        win.last_asr_item_id = item_id
+                        win.chunks.append((item_id, chunk_audio, raw_body))
+                        if len(win.chunks) > max_history_chunks:
+                            del win.chunks[:-max_history_chunks]
+                else:
+                    uncommitted_raw = raw_body
+                    prev_pending = win.pending
+                    is_fresh_start = False
+                    if not prefix or _ASR_TEXT_TAG in raw_gen:
+                        lang_prefix, _ = _parse_qwen3_asr_header(raw_gen)
+                        if info.get("realization_asr_recheck") and text:
+                            committed_so_far = "".join(t for _, _, t in win.chunks)
+                            if committed_so_far:
+                                first_id, first_audio, _ = win.chunks[0]
+                                cut = _asr_pair_boundary(committed_so_far, raw_body)
+                                win.chunks[0] = (first_id, first_audio, raw_body[:cut])
+                                uncommitted_raw = raw_body[cut:]
+                            else:
+                                uncommitted_raw = raw_body
+                            win.lang_prefix = lang_prefix
+                            if (
+                                self.language_prior is not None
+                                and lang_prefix
+                                and any(c.isalnum() for c in uncommitted_raw)
+                            ):
+                                language = self.language_prior.candidate(output.outputs[0])
+                                if language is not None:
+                                    chunk.owner.asr_previous_language = language
+                        elif not prefix or lang_prefix != win.lang_prefix:
+                            win.clear()
+                            prev_pending = ""
+                            is_fresh_start = True
+                            if text:
+                                win.lang_prefix = lang_prefix
+
+                    if finish_reason == "length":
+                        # Length-capped decode: emit uncommitted text and clear window (matches default guard).
+                        text = _norm_asr_text(uncommitted_raw)
+                        win.clear()
+                    else:
+                        quiet_ms: int | None = None
+                        if tail_silence_ms is not None and chunk_audio is not None:
+                            if self.asr_vad is None:
+                                raise DuplexRuntimeConfigError(
+                                    "Dynamic tail-silence ASR requires asr_vad_model (Silero VAD)"
+                                )
+                            quiet_ms, win.vad_state = _measure_trailing_silence_ms(
+                                self.asr_vad, chunk_audio, win.vad_state
+                            )
+                            win.last_tail_silence_ms = quiet_ms
+                            win.last_tail_item_id = item_id
+                        cur_empty = not bool(uncommitted_raw.strip())
+                        if (
+                            chunk_audio is None
+                            or not win.lang_prefix
+                            or (cur_empty and win.last_output_empty and win.chunks)
+                        ):
+                            commit_raw = ""
+                            win.clear()
+                        else:
+                            tail_released = False
+                            last_margin: float | None = None
+                            if not uncommitted_raw.strip():
+                                commit_raw, new_pending = "", ""
+                            elif (
+                                not is_fresh_start
+                                and prev_pending
+                                and _norm_asr_text(uncommitted_raw) == _norm_asr_text(prev_pending)
+                            ):
+                                commit_raw, new_pending = uncommitted_raw, ""
+                            else:
+                                can_dynamic_release = (
+                                    tail_silence_ms is not None and quiet_ms is not None and not is_fresh_start
+                                )
+                                if can_dynamic_release and quiet_ms >= tail_silence_ms:
+                                    tail_released = True
+                                elif (
+                                    can_dynamic_release
+                                    and conf_tail_ms is not None
+                                    and conf_margin is not None
+                                    and quiet_ms >= conf_tail_ms
+                                ):
+                                    last_margin = _last_content_token_logprob_margin(
+                                        output.outputs[0], self.asr_tokenizer
+                                    )
+                                    terminal_punct = uncommitted_raw.rstrip().endswith(("？", "?", "！", "!"))
+                                    if terminal_punct or (last_margin is not None and last_margin >= conf_margin):
+                                        tail_released = True
+                                if tail_released:
+                                    # Keep window context intact on dynamic release (speaker may just pause).
+                                    commit_raw, new_pending = uncommitted_raw, ""
+                                else:
+                                    commit_raw, new_pending = _split_holdback_tokens(
+                                        self.asr_tokenizer, uncommitted_raw, rollback_tokens
+                                    )
+                            timing = info.get("realization_asr_timing")
+                            if tail_silence_ms is not None and isinstance(timing, dict):
+                                timing["trailing_silence_ms"] = quiet_ms
+                                timing["tail_released"] = tail_released
+                                if last_margin is not None:
+                                    timing["last_token_margin"] = round(last_margin, 4)
+                            win.last_output_empty = cur_empty
+                            win.pending = new_pending
+                            win.last_asr_item_id = item_id
+                            win.chunks.append((item_id, chunk_audio, commit_raw))
+                            if len(win.chunks) > max_history_chunks:
+                                del win.chunks[:-max_history_chunks]
+                        text = _norm_asr_text(commit_raw)
+        elif asr_mode == "overlap" and isinstance(info, Mapping):
             chunk = self.data_plane.states.get(output.request_id)
             if chunk is not None and chunk.fence == chunk.owner.fence:
                 previous = chunk.owner.asr_previous_result
@@ -840,7 +1339,7 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             generated = list(output.outputs[0].token_ids)[state.sampled_rows :]
             if state.prefilled_wait:
                 if generated != [self.eos]:
-                    raise ValueError("Opening wait must end after the prefilled action")
+                    raise ValueError("Prefilled wait must end immediately")
                 body_ids = [self.tokenizer.convert_tokens_to_ids("<wait>")]
                 expected = state.ledger + state.expected
                 start = len(expected) - 1
@@ -885,13 +1384,23 @@ class DuoDuplexPlugin(DuplexModelPlugin):
                 expected = expected[:-1]
                 state.connector.drop_tail()
                 trace("intent_trailing_period_removed", state, removed_token_id=state.pending_tail_token)
-            if (
+            track_repeats = (
                 self.options.get("intent_output_repeat_penalty", 0.0)
-                or self.options.get("intent_spoken_repetition_penalty", self._default_spoken_repetition_penalty) > 1.0
-            ):
+                or self.options.get("intent_spoken_repetition_penalty", 1.1) > 1.0
+            )
+            track_waits = state.native_intent and not state.prefilled_wait and state.blank_wait.threshold
+            if track_repeats or track_waits:
                 speech = tuple(token for token in body_ids if token not in self._repeat_special_ids)
-                if any(token not in self._repeat_punctuation_ids for token in speech):
+                if track_repeats and any(token not in self._repeat_punctuation_ids for token in speech):
                     state.recent_assistant_speech.append((state.next_block, speech))
+                # Count the current prediction before any one-block playback shift.
+                if track_waits:
+                    text = ""
+                    if speech and state.blank_wait.waits_after_reply is None:
+                        text = self.tokenizer.decode(list(speech), skip_special_tokens=True)
+                    state.blank_wait.record(
+                        waited=body_ids == [self.tokenizer.convert_tokens_to_ids("<wait>")], text=text
+                    )
             body = state.connector.select(range(start, len(expected)), body_ids)
             state.intent_last_position = int(body.positions[-1].max())
             if state.serializer.bootstrap_offset is not None:
@@ -925,10 +1434,8 @@ class DuoDuplexPlugin(DuplexModelPlugin):
             base_seed = state.generation_seed
             if base_seed is None:
                 base_seed = self.options.get("seed", 42)
-                seed_scope = self.options.get("noise_seed_session_id", state.session_id)
-            else:
-                seed_scope = "explicit"
-            digest = hashlib.sha256(f"{base_seed}:{seed_scope}:{state.next_block}".encode())
+            # Keep the historical explicit-seed stream for both configured and per-call seeds.
+            digest = hashlib.sha256(f"{base_seed}:explicit:{state.next_block}".encode())
             if self.duo_legacy:
                 seed = int(digest.hexdigest()[:15], 16)
             else:

@@ -4,26 +4,42 @@ const delay=ms=>new Promise(ok=>setTimeout(ok,ms));
 const period=17/24;
 let current=null,available=false,mediaResetAvailable=false,sampleAvailable=false;
 let presets={},portraitData='';
-const fields=['appearance','environment','initial_pose'];
-function fullSystemPrompt(){return `<chunk_708> You are the assistant in a real-time full-duplex video call.
-The assistant's visual appearance and scene are described as follows:
-"${fields.map(f=>el(f).value.trim()).join(' ')}"
-Begin every speaking chunk with <speak>. Output <wait> if the assistant is waiting or continuing an unfinished utterance.
-In this chunk, the assistant should say:`}
-function selectPreset(){const k=el('preset').value;fields.forEach(f=>el(f).value=presets[k][f]||'');portraitData='';el('photo').value='';el('portrait').src='./portraits/'+k+'.jpg';el('systemPrompt').value=presets[k].system_prompt||fullSystemPrompt();promptMode()}
-async function loadPresets(){presets=await(await fetch('./presets')).json();for(const [k,p] of Object.entries(presets))el('preset').add(new Option(p.label,k));selectPreset();controls()}
+const fields=['appearance','environment','voice','initial_pose'];
+// A preset displays its full template but sends the original description until edited.
+let promptInput;
+function showPrompt(preview, input=preview){
+  el('systemPrompt').value=preview;
+  promptInput=input;
+}
+el('systemPrompt').oninput=()=>{promptInput=undefined};
+function portraitUrl(k){return './portraits/'+encodeURIComponent(k)+'.jpg?t='+Date.now()}
+function selectPreset(){const k=el('preset').value;if(!presets[k])return;fields.forEach(f=>el(f).value=presets[k][f]||'');portraitData='';el('photo').value='';el('portrait').src=portraitUrl(k);showPrompt(presets[k].system_prompt||'',presets[k].prompt_input);promptMode()}
+async function loadPresets(preserve=false){const sel=el('preset'),prev=preserve?sel.value:'';presets=await(await fetch('./presets',{cache:'no-store'})).json();sel.replaceChildren();for(const [k,p] of Object.entries(presets))sel.add(new Option(p.label,k));if(prev&&presets[prev])sel.value=prev;selectPreset();controls()}
 el('preset').onchange=selectPreset;
-el('photo').onchange=async()=>{const file=el('photo').files[0];if(!file){portraitData='';el('portrait').src='./portraits/'+el('preset').value+'.jpg';return}
+if(el('refreshPresets'))el('refreshPresets').onclick=()=>loadPresets(true).catch(()=>el('status').textContent='预设刷新失败');
+el('photo').onchange=async()=>{const file=el('photo').files[0];if(!file){portraitData='';el('portrait').src=portraitUrl(el('preset').value);return}
 try{const bmp=await createImageBitmap(file),c=document.createElement('canvas'),scale=Math.min(1,1536/Math.max(bmp.width,bmp.height));c.width=Math.round(bmp.width*scale);c.height=Math.round(bmp.height*scale);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);bmp.close();el('portrait').src=c.toDataURL('image/jpeg',.9);portraitData=el('portrait').src.split(',')[1]}catch{el('status').textContent='无法读取参考图，请重新选择'}};
-function promptMode(){const direct=el('promptMode').value==='system';document.querySelectorAll('.structured-setting').forEach(n=>n.hidden=direct);document.querySelectorAll('.system-setting').forEach(n=>n.hidden=!direct);if(direct&&!el('systemPrompt').value.trim())el('systemPrompt').value=fullSystemPrompt()}
+function promptMode(){const direct=el('promptMode').value==='system';document.querySelectorAll('.structured-setting').forEach(n=>n.hidden=direct);document.querySelectorAll('.system-setting').forEach(n=>n.hidden=!direct)}
 el('promptMode').onchange=promptMode;
-el('import').onchange=async()=>{try{const data=JSON.parse(await el('import').files[0].text());if(typeof data.system_prompt==='string'){el('systemPrompt').value=data.system_prompt;el('promptMode').value='system'}else{if(!fields.every(f=>typeof data[f]==='string'&&data[f].trim()&&data[f].length<=800))throw Error();fields.forEach(f=>el(f).value=data[f]);el('promptMode').value='fields'}promptMode()}catch{el('status').textContent='设定 JSON 无效，请提供 system_prompt 或三个文本字段'}};
+el('import').onchange=async()=>{try{const data=JSON.parse(await el('import').files[0].text());if(typeof data.system_prompt==='string'){showPrompt(data.system_prompt);el('promptMode').value='system'}else{if(!fields.every(f=>data[f]==null||(typeof data[f]==='string'&&data[f].length<=800))||!fields.some(f=>data[f]?.trim()))throw Error();fields.forEach(f=>el(f).value=data[f]||'');el('promptMode').value='fields'}promptMode()}catch{el('status').textContent='设定 JSON 无效，请提供 system_prompt 或至少一个人物字段'}};
 el('randomSeed').onclick=()=>{el('generationSeed').value=crypto.getRandomValues(new Uint32Array(1))[0]};
-function personaPacket(){const p={preset:el('preset').value,image:portraitData,orientation:el('orientation').value,prompt_mode:el('promptMode').value};if(p.prompt_mode==='system'){p.system_prompt=el('systemPrompt').value.trim();if(!p.system_prompt)throw Error('请填写 System prompt')}else{for(const f of fields){p[f]=el(f).value.trim();if(!p[f])throw Error('请填写人物、环境和初始姿态')}}
-const field=el('generationSeed');
-if(!field.validity.valid)throw Error('生成种子必须是 0 到 4294967295 的整数');
-if(field.value!=='')p.seed=Number(field.value);
-return p}
+function personaPacket(){
+  const p={preset:el('preset').value,image:portraitData,orientation:el('orientation').value,prompt_mode:el('promptMode').value};
+  if(p.prompt_mode==='system'){
+    p.system_prompt=promptInput??el('systemPrompt').value;
+    if(!p.system_prompt.trim())throw Error('请填写 System prompt');
+  }else{
+    for(const f of fields){
+      const value=el(f).value;
+      if(value.trim())p[f]=value;
+    }
+    if(!fields.some(f=>p[f]))throw Error('请至少填写一项人物设定');
+  }
+  const field=el('generationSeed');
+  if(!field.validity.valid)throw Error('生成种子必须是 0 到 4294967295 的整数');
+  if(field.value!=='')p.seed=Number(field.value);
+  return p;
+}
 function speakerMode(){
   return el('speakerControls').hidden ? 'raw' : el('speakerMode').value;
 }
@@ -61,7 +77,7 @@ async function recordSpeaker(s,mic){
 
 function controls(){const busy=!!current||!!fileJob;
 el('speakerMode').disabled=busy;
-el('editor').disabled=busy;el('inputVideo').disabled=el('tailSeconds').disabled=busy;
+el('editor').disabled=busy;if(el('refreshPresets'))el('refreshPresets').disabled=busy;el('inputVideo').disabled=el('tailSeconds').disabled=busy;
 el('live').disabled=busy||!available||!Object.keys(presets).length;
 el('sample').disabled=busy||!available||!sampleAvailable||!Object.keys(presets).length;
 el('inferFile').disabled=busy||!available||!Object.keys(presets).length||!el('inputVideo').files.length;
@@ -78,11 +94,11 @@ function send(s,obj){if(current===s&&s.ws?.readyState===1)s.ws.send(JSON.stringi
 function end(s,message){if(current!==s)return;send(s,{type:'session.close'});current=null;s.enrollment?.fill(0);showSpeakerMode();clearInterval(s.firstFrameTimer);if(s.decoder&&s.decoder.state!=='closed')s.decoder.close();for(const frame of s.frames)frame.img.close?.();s.ws?.close();s.creditSocket?.close();s.stream?.getTracks().forEach(t=>t.stop());s.audio?.close().catch(()=>{});s.inputAudio?.close().catch(()=>{});const v=el('input');v.classList.remove('live-mirror');v.pause();v.srcObject=null;v.removeAttribute('src');v.load();el('inHint').hidden=false;el('status').textContent=message;controls()}
 function encode(arr){const bytes=new Uint8Array(arr.buffer,arr.byteOffset,arr.byteLength);let data='';for(let i=0;i<bytes.length;i+=8192)data+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(data)}
 function drawContained(ctx,image,sourceWidth,sourceHeight,width,height){const scale=Math.min(width/sourceWidth,height/sourceHeight),w=sourceWidth*scale,h=sourceHeight*scale;ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);ctx.drawImage(image,(width-w)/2,(height-h)/2,w,h)}
-function gateMicAudio(pcm,thresholdDb){
+function gateMicAudio(pcm,thresholdDb,state){
   const rms=Math.sqrt(pcm.reduce((sum,x)=>sum+x*x,0)/pcm.length);
-  const muted=thresholdDb!==''&&rms<10**(Number(thresholdDb)/20);
+  const speech=micActivity(pcm,thresholdDb,state),muted=thresholdDb!==''&&!speech;
   if(muted)pcm.fill(0);
-  return {rms,muted,speech:thresholdDb===''?rms>.007:!muted};
+  return {rms,muted,speech};
 }
 async function cameraBlock(s,n,uploaded=false){const capturedAt=performance.now(),frames=[],target=Math.ceil((n+1)*17*16000/24),start=Math.ceil(n*17*16000/24);
   for(let i=0;i<17;i++){await delay(Math.max(0,s.tick-performance.now()));if(current!==s)return;s.tick+=1000/24;
@@ -92,7 +108,7 @@ async function cameraBlock(s,n,uploaded=false){const capturedAt=performance.now(
   if(current!==s)return;
   const pcm=Float32Array.from(s.mic.splice(0,target-start));
   if(s.speaker!=='raw')return {frames,samples:pcm,speech:true,capturedAt,uploaded};
-  const threshold=el('micNoiseGateDb').value,gate=gateMicAudio(pcm,threshold);
+  const threshold=el('micNoiseGateDb').value,gate=gateMicAudio(pcm,threshold,s);
   const level=gate.rms>0?(20*Math.log10(gate.rms)).toFixed(1):'−∞';
   el('micInputLevel').textContent='输入 '+level+' dBFS · '+(threshold===''?'门限关闭':gate.muted?'已替换为静音':'通过门限');
   return {frames,samples:pcm,speech:gate.speech,capturedAt,uploaded}}

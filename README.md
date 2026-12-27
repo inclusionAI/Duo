@@ -10,7 +10,7 @@ demo.
 
 - Full-duplex camera and microphone interaction over WebSocket
 - `Intent` TP4, `Realization` TP8, and parallel audio-video `Codec` execution
-- 17-frame chunks at 24 FPS with four-step Realization sampling
+- 17-frame chunks at 24 FPS with 50 Realization steps for Duo 1.2 causal base or four for distilled models
 - BF16 and ModelOpt FP8 Realization checkpoints
 - Bounded Intent and Realization KV history for long-running sessions
 - Live calls, uploaded-video inference, recordings, and reference-image updates
@@ -21,12 +21,26 @@ target system.
 
 ## Model Checkpoints
 
-Use checkpoints from the official Duo releases:
+On this branch, [Duo Intent v2.1.3](docs/intent-c2-clock-off.md) refers to
+v2.1.2 Step16 with C2 Full Step384 in `clock_off` mode. The updated
+Duo 1.2 weights are scheduled for December 28, 2026.
+
+Download the complete updated [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base)
+into a fresh directory. Check that `intent_adapter/` contains both
+`serving.protocol.json` and `adapters-384.pt`. For four-step sampling,
+download one of these variants into a separate directory:
+
+- [Duo-1.2-distill](https://huggingface.co/inclusionAI/Duo-1.2-distill) (BF16)
+- [Duo-1.2-distill-quant](https://huggingface.co/inclusionAI/Duo-1.2-distill-quant) (FP8)
+
+Follow [Prepare a Duo 1.2 runtime](third_party/vllm-omni/apps/duo/README.md#duo-12-bundles)
+for all three variants.
+
+Earlier releases:
 
 - [Duo-1.0-causal-base](https://huggingface.co/inclusionAI/Duo-1.0-causal-base)
 - [Duo-1.0-distill](https://huggingface.co/inclusionAI/Duo-1.0-distill)
 - [Duo-1.0-distill-quant](https://huggingface.co/inclusionAI/Duo-1.0-distill-quant)
-- [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base)
 
 Intent and Realization checkpoints, tokenizer files, protocol metadata, Codec
 assets, and ASR weights must come from compatible releases. For checkpoint

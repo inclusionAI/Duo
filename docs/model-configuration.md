@@ -5,14 +5,18 @@ file hashes, special-token IDs, and media clock. It does not include model
 weights. Obtain the matching tokenizer, adapter, and protocol metadata from the
 same model release.
 
+For Duo 1.2, use the protocol in the updated base bundle. See the
+[Duo 1.2 instructions](../third_party/vllm-omni/apps/duo/README.md#duo-12-bundles)
+for the 50-step causal base and four-step distilled variants.
+
 ## Using Another Checkpoint
 
 Obtain the checkpoint author's training protocol, matching base model, adapter,
 tokenizer and chat template. Confirm its expected clock, special token IDs,
 `explicit_speak_token`, H50 layer, tokenizer transition and base/adapter
 compatibility against the training release. A new Realization checkpoint also needs a supported
-4NFE/adapter layout and matching Codec and sampling settings; this implementation
-does not support every model or LoRA format automatically.
+weight layout and matching Codec and sampling settings. Check the model and
+adapter format before deployment.
 
 For a compatible 17/24 Intent training protocol, create a *new serving receipt*:
 

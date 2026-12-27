@@ -7,11 +7,15 @@ Each continuation contains NEW media/text plus the previous message delimiter;
 no previous video, sampled body, or static prefix is resubmitted.
 """
 
+import copy
 import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 INTRO = (
     "<chunk_160> You are the assistant in a real-time full-duplex video call.\n"
@@ -22,28 +26,6 @@ INSTRUCTION = (
     "if the assistant is waiting or continuing an unfinished utterance.\n"
 )
 SPEECH_CUE = "In this chunk, the assistant should say:"
-
-
-def build_system_prompt(chunk_token, description, explicit_speak, *, system_prompt=""):
-    description = description.strip()
-    if not description or any(t in description for t in ("<|", "<wait>", "<blank>", "<chunk_")):
-        raise ValueError("Missing/invalid Assistant description")
-    if not isinstance(system_prompt, str):
-        raise ValueError("system_prompt must be a string")
-    instruction = (
-        "Begin every speaking chunk with <speak>. Output <wait> "
-        if explicit_speak
-        else "Predict what the assistant should say in the next chunk. Output <wait> "
-    ) + "if the assistant is waiting or continuing an unfinished utterance."
-    extra = system_prompt.strip()
-    if any(t in extra for t in ("<|", "<speak>", "<wait>", "<blank>", "<chunk_")):
-        raise ValueError("System instructions must not contain protocol control tokens")
-    prefix = (
-        f"{chunk_token} You are the assistant in a real-time full-duplex video call.\n"
-        "The assistant's visual appearance and scene are described as follows:\n"
-        f'"{description}"\n{instruction}\n'
-    )
-    return prefix + ("\nAdditional conversation instructions:\n" + extra + "\n" if extra else "") + SPEECH_CUE
 
 
 def bind_intent_protocol(tokenizer, directory: str, manifest_path: str) -> dict:
@@ -79,6 +61,21 @@ class FrameV5Fragment:
     shared_lengths: tuple[int, int]
 
 
+def _intent_video_max_pixels(manifest):
+    """Select the per-block budget recorded by the Intent training run."""
+    options = manifest.get("training_options", {})
+    if "video_cache_contract" not in options:
+        # Older adapters predate the training receipt.
+        return 16384
+    contract = options["video_cache_contract"]
+    value = contract.get("max_pixels") if isinstance(contract, dict) else None
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if type(value) is not int or value < 56 * 56:
+        raise ValueError("Intent video_cache_contract.max_pixels must specify a single valid pixel budget")
+    return value
+
+
 class NativeFrameV5Serializer:
     def __init__(
         self,
@@ -87,35 +84,60 @@ class NativeFrameV5Serializer:
         *,
         assistant_description,
         total_frames,
-        max_pixels=16384,
+        max_pixels=None,
         fps=24,
         grid_only=False,
         duo_legacy=False,
         system_prompt="",
         system_message=None,
+        prompt_version="v2",
     ):
-        if isinstance(assistant_description, str):
-            description = assistant_description.strip()
-        else:
-            fields = ("appearance", "environment", "initial_pose")
-            if any(
-                not isinstance(assistant_description.get(k), str) or not assistant_description[k].strip()
-                for k in fields
-            ):
-                raise ValueError("Missing static assistant description")
-            description = " ".join(assistant_description[k].strip() for k in fields)
-        if any(t in description for t in ("<|", "<wait>", "<blank>", "<chunk_")):
-            raise ValueError("Assistant description contains protocol controls")
-        if type(total_frames) is not int or total_frames < 4 or fps != 24 or max_pixels < 56 * 56:
+        from .intent_prompt import normalize_description, parse_prompt, render_prompt
+
+        manifest = getattr(tokenizer, "duplex_protocol_manifest", {})
+        explicit_speak = manifest.get("training_options", {}).get("explicit_speak_token", False)
+        if max_pixels is None:
+            max_pixels = _intent_video_max_pixels(manifest)
+        if type(max_pixels) is not int or max_pixels < 56 * 56:
+            raise ValueError("Invalid frame-v5 max_pixels")
+        if type(total_frames) is not int or total_frames < 4 or fps != 24:
             raise ValueError("Invalid frame-v5 media geometry/clock")
         self.grid_only = grid_only
         self.tokenizer, self.processor = tokenizer, processor
-        self.video_processor = processor.video_processor
+        # The server reuses the processor across sessions. Keep size local to this serializer.
+        self.video_processor = copy.copy(processor.video_processor)
         self.total_frames, self.fps = total_frames, fps
         self.size = {"shortest_edge": 1024 if duo_legacy else 56 * 56, "longest_edge": max_pixels}
         self.video_processor.size = dict(self.size)
-        manifest = getattr(tokenizer, "duplex_protocol_manifest", {})
-        explicit_speak = manifest.get("training_options", {}).get("explicit_speak_token", False)
+        self.bootstrap_offset = None
+        if duo_legacy:
+            # Both prompt versions use the same 17-frame conditioning profile.
+            if system_message is not None:
+                prompt = parse_prompt(system_message)
+            else:
+                version = prompt_version if explicit_speak else "legacy"
+                prompt = render_prompt(assistant_description, version, explicit_speak=explicit_speak)
+            messages = [dict(role="system", content=prompt.text), dict(role="assistant", content="<wait>")]
+            rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
+            encoded = tokenizer(rendered, add_special_tokens=False, return_offsets_mapping=True)
+            self.prefix = encoded["input_ids"]
+            base = rendered.index(prompt.text)
+            start, end = prompt.shared_span
+            # A token may include whitespace before the opening quote. Never include the closing quote.
+            self.shared_offsets = [
+                i for i, (_, stop) in enumerate(encoded["offset_mapping"]) if base + start < stop <= base + end
+            ]
+            if not self.shared_offsets:
+                raise ValueError("The tokenizer merged both description quotes into one token")
+            self.shared_lengths = (len(self.shared_offsets), 0)
+        else:
+            self._init_stream_prefix(normalize_description(assistant_description), explicit_speak, system_prompt)
+        self.separator = self.encode("<|im_end|>\n")
+
+    def _init_stream_prefix(self, description, explicit_speak, system_prompt):
+        """Keep the older streaming protocol's bootstrap and token boundaries."""
+        self.prefix = []
+        self.shared_offsets = []
         intro = INTRO
         instruction = INSTRUCTION
         if explicit_speak:
@@ -124,50 +146,26 @@ class NativeFrameV5Serializer:
                 '"\nBegin every speaking chunk with <speak>. Output <wait> '
                 "if the assistant is waiting or continuing an unfinished utterance."
             )
-        if system_prompt and not duo_legacy:
+        if system_prompt:
             instruction += "\nAdditional conversation instructions:\n" + system_prompt.strip() + "\n"
-        self.prefix = []
-        self.shared_offsets = []
-        self.bootstrap_offset = None
-        if duo_legacy:
-            system = (
-                system_message
-                if system_message is not None
-                else build_system_prompt(
-                    tokenizer.duplex_chunk_token, description, explicit_speak, system_prompt=system_prompt
-                )
-            )
-            messages = [dict(role="system", content=system), dict(role="assistant", content="<wait>")]
-            rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
-            self.prefix = self.encode(rendered)
-            offsets = tokenizer(rendered, add_special_tokens=False, return_offsets_mapping=True)["offset_mapping"]
-            lengths = []
-            for value, start in (
-                (description, system.index('"' + description + '"') + 1),
-                (SPEECH_CUE, system.rindex(SPEECH_CUE)),
-            ):
-                start += rendered.index(system)
-                rows = [i for i, (a, b) in enumerate(offsets) if a < start + len(value) and b > start]
-                self.shared_offsets.extend(rows)
-                lengths.append(len(rows))
-        elif explicit_speak:
-            head = "<|im_start|>system\n" + intro.replace("<chunk_160>", tokenizer.duplex_chunk_token, 1)
+        if explicit_speak:
+            head = "<|im_start|>system\n" + intro.replace("<chunk_160>", self.tokenizer.duplex_chunk_token, 1)
             tail = "<|im_end|>\n<|im_start|>assistant\n<wait><|im_end|>\n"
             text = head + description + instruction + tail
-            encoded = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+            encoded = self.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
             self.prefix = encoded["input_ids"]
             start, stop = len(head), len(head) + len(description)
             self.shared_offsets = [i for i, (a, b) in enumerate(encoded["offset_mapping"]) if a < stop and b > start]
             lengths = [len(self.shared_offsets), 0]
             self.bootstrap_offset = max(
-                i for i, token in enumerate(self.prefix) if token == tokenizer.convert_tokens_to_ids("<wait>")
+                i for i, token in enumerate(self.prefix) if token == self.tokenizer.convert_tokens_to_ids("<wait>")
             )
         else:
             lengths = []
             for text, selected in (
                 (
                     "<|im_start|>system\n"
-                    + intro.replace("<chunk_160>", getattr(tokenizer, "duplex_chunk_token", "<chunk_160>"), 1),
+                    + intro.replace("<chunk_160>", getattr(self.tokenizer, "duplex_chunk_token", "<chunk_160>"), 1),
                     False,
                 ),
                 (description, True),
@@ -181,7 +179,6 @@ class NativeFrameV5Serializer:
                     lengths.append(len(ids))
                 self.prefix.extend(ids)
         self.shared_lengths = tuple(lengths)
-        self.separator = self.encode("<|im_end|>\n")
 
     def encode(self, text):
         return self.tokenizer.encode(text, add_special_tokens=False)
@@ -240,6 +237,13 @@ class NativeFrameV5Serializer:
         count = h * w // merge**2
         if t != (len(rgb) + 1) // 2 or count < 1 or h * w % merge**2:
             raise ValueError("Invalid independent frame-v5 visual grid")
+        if frame_start == 0:
+            logger.info(
+                "Duo Intent video max_pixels=%d grid_thw=%s visual_tokens=%d",
+                self.size["longest_edge"],
+                (t, h, w),
+                t * count,
+            )
         video = "".join(
             f"<{min(frame_start + 2 * j + 1, frame_start + len(rgb) - 1) / self.fps:.1f} seconds>"
             + "<|vision_start|>"

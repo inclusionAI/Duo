@@ -3,10 +3,12 @@
 import asyncio
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
-from vllm_omni.model_executor.models.duo.duplex.plugin import DuoDuplexPlugin
+from vllm_omni.model_executor.models.duo.duplex.plugin import DuoDuplexPlugin, _asr_pair_boundary
 from vllm_omni.model_executor.models.duo.duplex.scheduling import DuoPhaseSchedule
+from vllm_omni.model_executor.models.duo.duplex.session import DuoAsrWindowState
 
 pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
 
@@ -261,6 +263,7 @@ def test_serial_asr_after_silence_waits_for_current_video_clean():
 )
 def test_chunk_asr_does_not_invent_a_sentence_boundary(text, expected):
     plugin = DuoDuplexPlugin.__new__(DuoDuplexPlugin)
+    plugin.options = {"asr_overlap_previous_chunk": False}
     plugin.asr_stage_id = 0
     output = SimpleNamespace(outputs=[SimpleNamespace(text=text)])
     assert plugin.user_transcript(stage_id=0, output=output, prompt={}, finished=True) == expected
@@ -273,3 +276,116 @@ def test_two_chunk_asr_only_commits_new_text():
     assert _new_asr_text("我想问，上海", "上海，今天下雨吗？") == "今天下雨吗？"
     assert _new_asr_text("上海", "上海。") == ""
     assert _new_asr_text("上海", "今天下雨吗？") == "今天下雨吗？"
+
+
+def test_win4_releases_stale_language_without_revising_text():
+    win = DuoAsrWindowState()
+    owner = SimpleNamespace(fence=1, asr_window=win)
+    state = SimpleNamespace(owner=owner, fence=1)
+    plugin = DuoDuplexPlugin.__new__(DuoDuplexPlugin)
+    plugin.asr_stage_id = 0
+    plugin.data_plane = SimpleNamespace(states={"req": state})
+
+    def emit(item, raw):
+        prompt = {
+            "additional_information": {
+                "realization_asr_mode": "win4_auto_r0_nosystem",
+                "realtime_item_id": item,
+                "realization_asr_prefix": win.lang_prefix + "".join(chunk[2] for chunk in win.chunks),
+                "realization_asr_input_samples": 2,
+            },
+            "multi_modal_data": {"audio": (np.zeros(2, dtype=np.float32), 16000)},
+        }
+        output = SimpleNamespace(request_id="req", outputs=[SimpleNamespace(text=raw)])
+        return plugin.user_transcript(stage_id=0, output=output, prompt=prompt, finished=True)
+
+    assert emit("2", "language Malay<asr_text>kan") == "kan"
+    assert emit("3", "") is None
+    assert win.lang_prefix == "language Malay<asr_text>"
+    assert emit("4", ".") is None
+    assert not win.lang_prefix and not win.chunks
+    assert emit("5", "language Chinese<asr_text>嗯。") == "嗯"
+    assert emit("6", "language English<asr_text>hello") == "hello"
+    assert win.lang_prefix == "language English<asr_text>"
+    assert [chunk[0] for chunk in win.chunks] == ["6"]
+    assert emit("7", "language None<asr_text>") is None
+    assert not win.lang_prefix and not win.chunks
+
+
+def test_win4_first_label_has_no_vote():
+    import base64
+
+    import torch
+
+    from vllm_omni.model_executor.models.duo.asr_language import LanguageBias, LanguagePrior
+
+    tokenizer = SimpleNamespace(encode=lambda s, **kw: [0, 1 if "Chinese" in s else 2, 3])
+    plugin = DuoDuplexPlugin.__new__(DuoDuplexPlugin)
+    plugin.language_prior = LanguagePrior(tokenizer, 0.6, 0.35, 0.45)
+    plugin.options = {"asr_mode": "win4_auto_r0_nosystem"}
+    plugin.asr_stage_id = 0
+    owner = SimpleNamespace(fence=1, asr_window=DuoAsrWindowState(), asr_previous_language=None)
+    state = SimpleNamespace(owner=owner, fence=1)
+    plugin.data_plane = SimpleNamespace(begin_request=lambda rid: None, states={"req": state})
+    items = []
+
+    def emit(item, label, token, score, body, delta, samples):
+        items.append((item, {}))
+        params = SimpleNamespace(extra_args=None)
+        prompt = plugin.plan_append(
+            request_id="req",
+            fence=SimpleNamespace(epoch=1, session_id="s"),
+            session_config={"input_items": items, "realization_session_state": owner},
+            runtime_config={},
+            seq=0,
+            turn_seq=0,
+            payload=dict(
+                realtime_item_id=item,
+                audio=base64.b64encode(bytes(8)).decode(),
+                format="pcm_f32le",
+                sample_rate_hz=16000,
+            ),
+            final=True,
+            sampling_params=params,
+        ).prompt
+        assert not prompt["additional_information"]["realization_asr_prefix"]
+        assert len(prompt["multi_modal_data"]["audio"][0]) == samples
+        comp = SimpleNamespace(
+            text=f"language {label}<asr_text>{body}",
+            token_ids=[0, token, 3],
+            logprobs=[{}, {token: SimpleNamespace(logprob=score)}, {}],
+        )
+        output = SimpleNamespace(request_id="req", outputs=[comp])
+        assert plugin.user_transcript(stage_id=0, output=output, prompt=prompt, finished=True) == delta
+        return LanguageBias(None, torch.device("cpu"), False).new_req_logits_processor(params)
+
+    emit("1", "Malay", 4, -0.01, "kan", "kan", 2)
+    assert owner.asr_previous_language is None
+    apply = emit("2", "Chinese", 1, -0.01, "那么我们", "那么我们", 4)
+    assert apply([0], torch.zeros(5)).tolist() == pytest.approx([0, 0.6, 0.35, 0, 0])
+    assert not apply([0, 1, 3], torch.zeros(5)).any()
+    assert owner.asr_previous_language == 1
+    assert [c[2] for c in owner.asr_window.chunks] == ["", "那么我们"]
+    items.append(("3", {}))
+    apply = emit("4", "English", 2, -0.01, "Hello", "Hello", 2)
+    assert apply([0], torch.zeros(5))[1].item() == pytest.approx(1.05)
+    emit("5", "English", 2, -1.0, "hello there", "there", 4)
+    assert owner.asr_previous_language == 1
+    assert [c[2] for c in owner.asr_window.chunks] == ["hello", " there"]
+    items.append(("6", {}))
+    emit("7", "English", 2, -0.01, "hello", "hello", 2)
+    emit("8", "English", 2, -0.01, "hello", None, 4)
+    assert owner.asr_previous_language == 1
+
+
+def test_win4_pair_boundary():
+    for old, joint, suffix in [
+        ("看看", "看看啊，我看", "啊，我看"),
+        ("你好。", "你好，我是", "，我是"),
+        ("给我接", "给我介绍一下", "绍一下"),
+        ("V一点", "v一点二版本", "二版本"),
+        ("看看", "看看看看", "看看"),
+        ("在那个", "在那个。", ""),
+        ("kan", "那么我们", "那么我们"),
+    ]:
+        assert joint[_asr_pair_boundary(old, joint) :] == suffix

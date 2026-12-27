@@ -14,6 +14,9 @@ from pathlib import Path
 import torch
 
 _DIRECTORY = os.environ.get("DUO_CPU_PROFILE")
+# A regular condition recording needs no cProfile instrumentation. Preserve combined
+# capture and profiling for callers that already use DUO_CPU_PROFILE.
+_CAPTURE_DIRECTORY = os.environ.get("DUO_CAPTURE_DIR") or _DIRECTORY
 _COUNTER = count()
 
 
@@ -47,9 +50,9 @@ def profile_phase(function):
 
 
 def capture_condition(condition):
-    if _DIRECTORY is None or torch.distributed.get_rank() != 0:
+    if _CAPTURE_DIRECTORY is None or torch.distributed.get_rank() != 0:
         return
-    root = Path(_DIRECTORY)
+    root = Path(_CAPTURE_DIRECTORY)
     root.mkdir(parents=True, exist_ok=True)
     condition = replace(
         condition,

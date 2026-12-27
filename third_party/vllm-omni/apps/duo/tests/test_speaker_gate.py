@@ -71,6 +71,20 @@ class GateTest(unittest.TestCase):
         self.assertFalse(gate.decide(audio(11333)))
         self.assertTrue(SpeakerGate(self.models).decide(audio(11333)))
 
+    def test_auto_budget_only_counts_admitted_speech(self):
+        gate = SpeakerGate(self.models)
+        for _ in range(15):
+            self.assertFalse(gate.decide(audio(11333, 0)))
+        self.assertFalse(gate.decide(audio(11333, 0.001)))  # VAD positive, below energy threshold
+        self.assertFalse(gate.decide(audio(11333, -0.1)))  # audible, VAD negative
+        self.assertEqual(gate.learning_blocks, 0)
+        self.assertFalse(gate.expired)
+        for _ in range(4):
+            self.assertTrue(gate.decide(audio(11333)))
+        self.assertIs(gate.profile, self.a)
+        self.assertEqual(gate.learning_blocks, 4)
+        self.assertFalse(gate.expired)
+
     def test_competing_speakers_wait_for_majority(self):
         self.models.vector.side_effect = [self.a] * 3 + [self.b] * 6
         gate = SpeakerGate(self.models)
@@ -83,12 +97,17 @@ class GateTest(unittest.TestCase):
     def test_ambiguous_start_expires_to_vad(self):
         gate = SpeakerGate(self.models)
         self.models.vector.side_effect = [self.a, self.b] * 6
-        for _ in range(14):
+        for _ in range(13):
             gate.decide(audio(11333))
+        self.assertFalse(gate.decide(audio(11333, 0)))
+        self.assertFalse(gate.expired)
+        self.assertTrue(gate.decide(audio(11333)))
+        self.assertTrue(gate.expired)
         self.assertFalse(gate.segments)
         self.assertFalse(gate.decide(audio(11333, 0)))
         self.assertTrue(gate.decide(audio(11333)))
         self.assertIsNone(gate.profile)
+        self.assertEqual(gate.learning_blocks, 14)
 
 
 if __name__ == "__main__":

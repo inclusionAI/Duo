@@ -207,3 +207,64 @@ def test_cancel_after_early_publication_drops_pending_clean_ack():
     assert owner.schedule.closed
     assert not project(plane, context, clean(owner, 0))
     assert not owner.inflight
+
+
+def decoded_slice(owner, block, part):
+    from vllm_omni.model_executor.models.duo.duplex.av_output import latent_clock
+
+    clock = latent_clock(block, part)
+    meta = dict(block=block, session_id=owner.session_id, fence=3, **clock)
+    frames = clock["frame_stop"] - clock["frame_start"]
+    samples = clock["audio_stop_sample"] - clock["audio_start_sample"]
+    payload = encode_av_chunk(
+        dict(rgb=np.zeros((frames, 8, 8, 3), np.uint8), waveform=np.zeros((2, samples), np.float32)), meta
+    )
+    return SimpleNamespace(
+        request_id=f"child{block}",
+        stage_id=2,
+        finished=part == 4,
+        multimodal_output=dict(
+            metadata=dict(meta, codec_mode="duo_5_17"), payload=dict(packets=[dict(metadata=meta, payload=payload)])
+        ),
+    )
+
+
+def test_latent_delivery_precedes_block_completion_and_clean_ack():
+    from vllm_omni.model_executor.models.duo.duplex.scheduling import DuoPhaseSchedule
+
+    owner, plane, context = setup_blocks(3)
+    owner.schedule = DuoPhaseSchedule(owner, "alternating", defer_clean=True)
+    plane.defer_clean = True
+    frame = sample = 0
+    for block in range(3):
+        plane.states[f"child{block}"].current_text = "你好"
+        for i in range(5):
+            (packet,) = project(plane, context, decoded_slice(owner, block, i))
+            v = packet["video"]
+            assert v["frame_start"] == frame and v["audio_start_sample"] == sample
+            assert v["chunk_index"] == block and v["latent_index"] == i
+            assert len(v["frames"]) == (1 if i == 0 else 4)
+            assert packet["text"] == ("你好" if i == 0 else "")
+            assert packet["completed_request_ids"] == [] and not packet["end_of_turn"]
+            assert owner.next_publish == block + (i == 4) and owner.capacity._value == block
+            assert owner.schedule.published == owner.next_publish - 1
+            frame, sample = v["frame_stop"], v["audio_stop_sample"]
+            assert packet["audio_duration_ms"] == sample * 1000 // 32000
+        (ack,) = project(plane, context, clean(owner, block))
+        assert ack["completed_request_ids"] == [f"child{block}"]
+        assert ack["end_of_turn"] == (block == 2)
+    assert (frame, sample) == (51, 68000)
+
+
+def test_latent_rejects_gaps_and_cancellation_drops_tail():
+    from vllm_omni.model_executor.models.duo.duplex.scheduling import DuoPhaseSchedule
+
+    owner, plane, context = setup_blocks(1)
+    owner.schedule = DuoPhaseSchedule(owner, "alternating", defer_clean=True)
+    plane.defer_clean = True
+    assert project(plane, context, decoded_slice(owner, 0, 0))
+    for bad in (0, 2):
+        with pytest.raises(ValueError, match="out-of-order"):
+            project(plane, context, decoded_slice(owner, 0, bad))
+    plane.close_stream("root")
+    assert not project(plane, context, decoded_slice(owner, 0, 1))

@@ -89,6 +89,9 @@ class DuoPipeline(nn.Module):
         buckets = self.options.get("text_graph_buckets")
         if buckets and (buckets != sorted(set(buckets)) or buckets[0] < 1 or buckets[-1] < 128):
             raise ValueError("Text graph buckets must increase and cover the 128-token output cap")
+        shared = self.options.get("shared_graph_buckets")
+        if shared and (not buckets or shared != sorted(set(shared)) or shared[0] < 1):
+            raise ValueError("Shared graph buckets require text buckets and increasing positive capacities")
         self.options.setdefault("sampling_stage", "causal")
         self.options.setdefault("flow_shift", 1.0)
         self.options.setdefault("compact_padding", True)
@@ -140,8 +143,10 @@ class DuoPipeline(nn.Module):
                 raise ValueError("Realization kv_token_budget must be an integer >=128")
             if budget is not None:
                 raise ValueError("Choose kv_token_budget or training_token_budget")
-        # Anchors retain the clean KV of the first first_gen_ref_chunks generated blocks.
-        # Every kv_reset_chunks blocks, trim ordinary history to the previous block.
+        # Anchored KV reset (duplex_base first_gen_ref + kv_reset): the clean KV of the first
+        # first_gen_ref_chunks generated blocks is never evicted (not by the window, the history cap
+        # or a media reset), and at every kv_reset_chunks-th block the ordinary history is cut to the
+        # previous block.
         for name, default in (("first_gen_ref_chunks", 10), ("kv_reset_chunks", 20)):
             self.options.setdefault(name, default)
             if type(self.options[name]) is not int or self.options[name] < 0:
@@ -398,9 +403,13 @@ class DuoPipeline(nn.Module):
         raw_sequence = c.sequence
         buckets = self.options.get("text_graph_buckets")
         if buckets:
-            from .assembly import bucket_text_sequence
+            from .assembly import bucket_shared_sequence, bucket_text_sequence
 
-            c = replace(c, sequence=bucket_text_sequence(c.sequence, buckets))
+            shared = self.options.get("shared_graph_buckets")
+            if shared:
+                # Prewarm and normal execution must see identical refiner geometry.
+                raw_sequence = bucket_shared_sequence(raw_sequence, shared)
+            c = replace(c, sequence=bucket_text_sequence(raw_sequence, buckets))
         steps = state.sampling.num_inference_steps
         if steps is None:
             steps = 4
@@ -537,7 +546,8 @@ class DuoPipeline(nn.Module):
             self._reset_media_history(c, session)
         reset = self.options["kv_reset_chunks"]
         if reset and c.block and c.block % reset == 0:
-            # Retain the previous block and the anchors at their original positions.
+            # duplex_base kv_reset: ordinary history is cut to the previous block (its KV kept as
+            # computed, at its original position); anchors survive.
             session.cache = self._evict(pool, session.cache, c.block - 1)
         if self.options.get("reference_window_chunks") is not None:
             first = max(0, c.block + 1 - self.options["reference_window_chunks"])

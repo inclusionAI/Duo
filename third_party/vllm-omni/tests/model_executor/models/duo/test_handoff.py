@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -100,6 +101,7 @@ def test_clean_only_returns_latents_without_an_early_snapshot(early):
     pipe._sequence = lambda _: sequence
     pipe.graphs, pipe.joint_graphs = {}, {}
     pipe.pool = object()
+    pipe.transformer = SimpleNamespace(quant_config=None)
     pipe.serial_graph_captures_total = 0
     pipe.options = {
         "fused_denoise": True,
@@ -107,6 +109,8 @@ def test_clean_only_returns_latents_without_an_early_snapshot(early):
         "merge_fixed_adapter": True,
         "joint_early_clean_ack": False,
         "fp8_gemm": False,
+        "first_gen_ref_chunks": 0,
+        "kv_reset_chunks": 0,
     }
     pipe.od_config = OmniDiffusionConfig(
         parallel_config=DiffusionParallelConfig(use_vllm_tp_group=True, tensor_parallel_size=8)

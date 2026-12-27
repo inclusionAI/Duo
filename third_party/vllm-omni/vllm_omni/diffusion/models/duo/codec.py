@@ -15,7 +15,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from vllm_omni.model_executor.models.duo.duplex.av_output import encode_av_chunk
+from vllm_omni.model_executor.models.duo.duplex.av_output import encode_av_chunk, latent_clock
 from vllm_omni.platforms import current_omni_platform
 
 from .condition import RealizationConditionTicket
@@ -124,7 +124,14 @@ class DuoCodecPipeline(nn.Module):
         pc = od_config.parallel_config
         if (
             od_config.dtype != torch.float32
-            or od_config.step_execution
+            or (
+                od_config.step_execution
+                and (
+                    not od_config.streaming_output
+                    or od_config.model_config["duo_codec"].get("decode_backend") != "solarx"
+                    or od_config.model_config["duo_codec"].get("codec_mode") != "duo_5_17"
+                )
+            )
             or pc.tensor_parallel_size not in (1, 2, 4, 8)
             or pc.sequence_parallel_size != 1
             or od_config.enable_cpu_offload
@@ -133,7 +140,7 @@ class DuoCodecPipeline(nn.Module):
             or od_config.enable_sleep_mode
         ):
             raise ValueError(
-                "Realization codec requires resident FP32 weights, request execution, "
+                "Realization codec requires resident FP32 weights, request or SolarX streaming execution, "
                 "TP1 or TP2/TP4/TP8 tile workers, SP1, no offload; "
                 f"actual dtype={od_config.dtype}, step={od_config.step_execution}, tp={pc.tensor_parallel_size}, "
                 f"sp={pc.sequence_parallel_size}, cpu_offload={od_config.enable_cpu_offload}, "
@@ -462,9 +469,7 @@ class DuoCodecPipeline(nn.Module):
         decoder.received = decoder.emitted = block
         return decoder
 
-    def _decode_exact_block(self, c):
-        started = time.perf_counter_ns()
-        captures_before = self._streaming_video.capture_count if self._streaming_video is not None else 0
+    def _admit_exact(self, c):
         now = time.monotonic()
         for sid, live in tuple(self.sessions.items()):
             if now - live.touched > self.idle_seconds:
@@ -499,6 +504,95 @@ class DuoCodecPipeline(nn.Module):
             or c.video.shape[-2:] != session.reference.shape[-2:]
         ):
             raise ValueError("Stale/noncontiguous exact codec block")
+        return session
+
+    def _exact_audio(self, audio):
+        z = audio.to(self.device).float() * self.audio.latents_std[None, :, None]
+        z = z + self.audio.latents_mean[None, :, None]
+        with torch.jit.optimized_execution(False):
+            return self._decode_audio_window(z).squeeze(1).float()
+
+    @torch.inference_mode()
+    def decode_latent(self, state):
+        """Run one scheduler step. No GPU or generator context escapes the call."""
+        slice_started_ns = time.perf_counter_ns()
+        c, i, work = state.prepared_layout, state.step_index, state.extra
+        group = self._tile_group
+        root = group is None or group.rank_in_group == 0
+        if i == 0:
+            work["start"] = slice_started_ns
+            session = self._admit_exact(c)
+            work["session"] = session
+            if c.reset_media_cache:
+                session.exact_decoder = self._new_video_decoder(c.block)
+            decoder = session.exact_decoder
+            work["z"] = decoder.normalize(c.video)
+            # Only the reply rank packages audio. Overlap its whole-block
+            # decode with the first video code, then slice on the global clock.
+            if root:
+                if self._audio_stream is None:
+                    self._audio_stream = torch.cuda.Stream(device=self.device)
+                self._audio_stream.wait_stream(torch.cuda.current_stream(self.device))
+                with torch.cuda.stream(self._audio_stream):
+                    wave = self._exact_audio(c.audio)
+                    work["audio"] = torch.empty_like(wave, device="cpu", pin_memory=True)
+                    work["audio"].copy_(wave, non_blocking=True)
+        session = work["session"]
+        if self.sessions.get(c.session_id) is not session or session.next_block != c.block:
+            raise ValueError("Stale codec continuation")
+        decoder = session.exact_decoder
+        # SolarX can block the host inside push (including window refresh).
+        # Do not submit another code before returning the current packet.
+        frames = decoder.decode_latent(work["z"], i, root)
+        packets = []
+        clock = latent_clock(c.block, i)
+        if root:
+            if i == 0:
+                self._audio_stream.synchronize()
+                if work["audio"].shape != (2, 23200) or not torch.isfinite(work["audio"]).all():
+                    raise ValueError("Invalid exact Realization decoded audio")
+            origin = block_clock(c.block, frames=17)["audio_start_sample"]
+            wave = work["audio"][:, clock["audio_start_sample"] - origin : clock["audio_stop_sample"] - origin]
+            meta = dict(session_id=c.session_id, fence=c.fence, block=c.block, **clock)
+            ready_ns = time.perf_counter_ns()
+            payload = encode_av_chunk(dict(rgb=frames, waveform=wave), meta)
+            packets.append(dict(payload=payload, metadata=meta))
+        if i == 4:
+            decoder.emitted += 1
+            decoder.received += 1
+            session.next_block += 1
+            if c.final:
+                decoder.finish()
+                self.close_session(c.session_id, c.fence)
+        session.touched = time.monotonic()
+        return dict(
+            payload=dict(packets=packets),
+            metadata=dict(
+                session_id=c.session_id,
+                fence=c.fence,
+                block=c.block,
+                codec_mode=c.codec_mode,
+                decode_backend="solarx",
+                latent_index=i,
+                codec_started_ns=work["start"],
+                codec_slice_started_ns=slice_started_ns,
+                codec_finished_ns=ready_ns if root else None,
+                codec_encoded_finished_ns=time.perf_counter_ns(),
+                dispatch_ns=c.dispatch_ns,
+            ),
+        )
+
+    def release_step_request(self, state):
+        # An aborted slice leaves SolarX's temporal cache halfway through a block.
+        c = state.prepared_layout
+        session = state.extra.get("session")
+        if session is not None and self.sessions.get(c.session_id) is session and session.next_block == c.block:
+            self.close_session(c.session_id, c.fence)
+
+    def _decode_exact_block(self, c):
+        started = time.perf_counter_ns()
+        captures_before = self._streaming_video.capture_count if self._streaming_video is not None else 0
+        session = self._admit_exact(c)
         try:
             with torch.inference_mode(), current_omni_platform.device(self.device):
                 group = self._tile_group
@@ -513,10 +607,7 @@ class DuoCodecPipeline(nn.Module):
                 if c.final:
                     decoded += session.exact_decoder.finish()
                 if root:
-                    z = c.audio.to(self.device).float() * self.audio.latents_std[None, :, None]
-                    z = z + self.audio.latents_mean[None, :, None]
-                    with torch.jit.optimized_execution(False):
-                        wave = self._decode_audio_window(z).squeeze(1).float()
+                    wave = self._exact_audio(c.audio)
                 else:
                     wave = torch.empty((2, 23200), device=self.device, dtype=torch.float32)
                 if group is not None:
@@ -601,6 +692,9 @@ def get_duo_codec_pre_process_func(od_config):
             request.prepared_layout = codec_from_wire(request.prompt["additional_information"]["duo_codec"])
         c = request.prepared_layout
         validate_codec_block(c)
+        if od_config.step_execution:
+            # The step scheduler also admits legacy whole-block requests.
+            request.use_step_execution = bool((request.sampling_params.extra_args or {}).get("duo_latent_stream"))
         request.batch_compatibility_key = ("duo_codec", tuple(c.video.shape), str(c.video.dtype))
         return request
 

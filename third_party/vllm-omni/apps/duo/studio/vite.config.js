@@ -10,9 +10,10 @@ export default defineConfig(({ command }) => {
 
   // Keep the browser's Host and Origin together for the gateway's WebSocket check.
   const proxy = {
-    '^/(status|presets|capture\\.js|video_decoding\\.js)(\\?|$)': { target },
+    '^/(status|runtime-info|audio-defaults|presets|sync-personas|capture\\.js|catchup\\.js|input_catchup\\.js|video_decoding\\.js)(\\?|$)': { target },
     '/portraits/': { target },
-    '/recordings/': { target },
+    '/portrait-thumbs/': { target },
+    '/recordings': { target },
     '^/ws(\\?|$)': { target, ws: true },
     '/input-credits/': { target, ws: true },
   };

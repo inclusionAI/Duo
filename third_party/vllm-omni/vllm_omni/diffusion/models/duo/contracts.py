@@ -87,6 +87,7 @@ class RealizationSequence:
     refiner_groups: tuple[RealizationGroup, ...]
     text_selection: torch.Tensor
     text_valid_rows: torch.Tensor | None = None
+    shared_valid_rows: torch.Tensor | None = None
 
     @property
     def length(self):
@@ -109,12 +110,9 @@ class RealizationSequence:
                 raise ValueError("Realization row metadata must be long [rows]")
         if (self.tags < 0).any() or (self.tags > 2).any() or (self.time_ids < 0).any():
             raise ValueError("Invalid Realization modality/time metadata")
-        if self.text_valid_rows is not None and (
-            self.text_valid_rows.shape != (1,)
-            or self.text_valid_rows.dtype != torch.int32
-            or self.text_valid_rows.device != self.device
-        ):
-            raise ValueError("Realization bucket length must be a device int32 scalar buffer")
+        for rows in (self.text_valid_rows, self.shared_valid_rows):
+            if rows is not None and (rows.shape != (1,) or rows.dtype != torch.int32 or rows.device != self.device):
+                raise ValueError("Realization bucket length must be a device int32 scalar buffer")
         all_ids = []
         for name in ("video", "audio", "text"):
             ids = getattr(self, name + "_indices")
