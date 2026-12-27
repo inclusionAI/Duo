@@ -282,7 +282,7 @@ class InputPreparation:
                     "--adapter",
                     self.args.resolve(self.args.weights.intent_adapter),
                     "--protocol",
-                    self.args.resolve(self.args.weights.intent_protocol),
+                    self.args.intent_protocol_path(),
                 ],
                 log,
             )

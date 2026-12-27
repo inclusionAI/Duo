@@ -47,7 +47,7 @@ class StreamingIntent:
             intent=config.resolve(config.weights.intent),
             intent_adapter=config.resolve(config.weights.intent_adapter),
             origin_intent=False,
-            intent_protocol_manifest=config.resolve(config.weights.intent_protocol),
+            intent_protocol_manifest=config.intent_protocol_path(),
             intent_chunk_token="",
             encode="duo_5_17",
             device="cuda:0",
@@ -62,6 +62,7 @@ class StreamingIntent:
         self.processor, self.model, self.model_info = intent.load(self.args, dtype=torch.bfloat16)
         self.args.max_intent_tokens = self.model.config.text_config.max_position_embeddings
         self.tokenizer = self.processor.tokenizer
+        self.c2 = self.tokenizer.reciprocal_protocol_manifest.get("intent_version") == "2.1.3"
         manifest = read(Path(config.resolve(config.weights.realization)) / "complete.json")
         if self.args.intent_identity != intent_identity(manifest):
             raise ValueError("Intent identity does not match realization checkpoint")
@@ -90,6 +91,10 @@ class StreamingIntent:
 
     def system_prefix(self):
         description = self.case_settings["description"].strip()
+        if getattr(self, "c2", False):
+            from .prompt import v2_prefix
+
+            return v2_prefix(self, description)
         self.system = (
             self.qc.INTRO.replace("<chunk_160>", self.tokenizer.reciprocal_chunk_token)
             + description
@@ -168,6 +173,9 @@ class StreamingIntent:
         # description + speech cue; no canned User opening is present.
         self.prefix_text, context_groups = self.system_prefix()
         self.prefix_length = len(self.prefix_text["input_ids"])
+        if self.c2:
+            for layer in self.intent.language_layers(self.model)[56:]:
+                layer.self_attn.first_user = self.prefix_length
         self.shared_groups = [dict(g) for g in self.prefix_text["text_groups"]]
         self.condition_version += 1
         self.prefix_folder = RUNTIME / "case" / self.case_id / settings["config_id"] / "native_ntp"
@@ -199,7 +207,7 @@ class StreamingIntent:
                 lora_dtype="float32",
                 base_dtype="bfloat16",
                 intent_state_strategy="ntp_forward_layer50_v1",
-                conditioning_profile="legacy",
+                conditioning_profile="v2.1.3" if self.c2 else "legacy",
                 timing=timing,
             ),
         )
@@ -243,11 +251,14 @@ class StreamingIntent:
             ).long() * 2
         position, _ = self.core.get_rope_index(**rope_args)
         position = position.to("cuda:0") + self.rope_position
+        # FlashAttention uses the first axis for sequence boundaries. Video
+        # M-RoPE positions can repeat within one sequence and must stay separate.
+        physical = torch.arange(past, past + len(ids), device=tokens.device)
         kwargs = dict(
             input_ids=tokens,
             attention_mask=torch.ones((1, past + len(ids)), dtype=torch.long, device="cuda:0"),
-            position_ids=position,
-            cache_position=torch.arange(past, past + len(ids), device="cuda:0"),
+            position_ids=torch.cat((physical.view(1, 1, -1), position)),
+            cache_position=physical,
             past_key_values=self.past,
             use_cache=True,
             logits_to_keep=1,
@@ -424,7 +435,7 @@ class StreamingIntent:
                 shared_groups=self.shared_groups,
                 chunks=self.chunks,
                 intent_state_strategy="ntp_forward_layer50_v1",
-                conditioning_profile="legacy",
+                conditioning_profile="v2.1.3" if self.c2 else "legacy",
                 rollout_policy="intent_reference_rollout_v4",
                 intent=self.args.intent_identity,
             ),

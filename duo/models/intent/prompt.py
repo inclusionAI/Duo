@@ -1,9 +1,64 @@
-"""Original-Intent global P, independent of the v2 prefix and chunk features."""
+"""Duo 1.2 system prefix and optional original-Intent prompt extraction."""
 
 import copy
 import time
 
 from ...serving.common import atomic
+
+
+V2_PREFIX = (
+    "<chunk_708> You are the assistant in a real-time full-duplex video call.\n"
+    "The video frames supplied with each chunk come from the USER camera. They show the user and the "
+    "user's surroundings, not you. When answering about the user's location, appearance, actions, or "
+    "surroundings, rely on those frames.\n"
+    "The assistant facts configured by the user before the call are:\n"
+)
+V2_SUFFIX = (
+    "\n"
+    "Reply in the language of the user's current question or request unless the user has explicitly "
+    "specified a reply language.\n"
+    "Begin every speaking chunk with <speak>, including when continuing your own reply. Follow <speak> "
+    "with the words to say in that chunk.\n"
+    "When silent or listening, output only <wait>. <wait> means you are silent in this chunk.\n"
+    "While the user is still speaking, output <wait> in every chunk. If the user only gives a brief "
+    "acknowledgment during your ongoing reply, you may continue that reply.\n"
+    "If the user explicitly asks you to stop speaking, stop your current reply immediately. Output <wait>"
+    " in every chunk until the user finishes asking a new question, including during pauses and while the"
+    " new question is still in progress.\n"
+    "Respond promptly when the user finishes asking a question. In ordinary conversation, respond "
+    "promptly to a completed greeting as well."
+)
+
+
+def v2_prefix(stream, description):
+    """Match the vLLM-Omni v2 message and shared layer-50 span, including the opening quote."""
+    body = " ".join(description.splitlines())
+    head = V2_PREFIX + "Identity and appearance: "
+    stream.system = f'{head}"{body}"{V2_SUFFIX}'
+    messages = [
+        {"role": "system", "content": stream.system},
+        {"role": "assistant", "content": "<wait>"},
+    ]
+    rendered = stream.tokenizer.apply_chat_template(
+        messages, tokenize=False, add_generation_prompt=False
+    )
+    encoded = stream.tokenizer(rendered, add_special_tokens=False, return_offsets_mapping=True)
+    start = rendered.index(stream.system) + len(head)
+    stop = start + 1 + len(body)
+    keep = [start < end <= stop for _, end in encoded["offset_mapping"]]
+    rows = sum(keep)
+    if not rows or encoded["input_ids"] != stream.prompt(messages):
+        raise ValueError("Invalid Intent v2 prefix or shared description")
+    group = {
+        "start": 0,
+        "end": rows,
+        "section": "assistant_description",
+        "block": -1,
+        "phase": -1,
+        "role": "system",
+    }
+    context = [{"section": group["section"], "rows": rows, "text": body}]
+    return {"input_ids": encoded["input_ids"], "keep": keep, "text_groups": [group]}, context
 
 
 def shared_text(text):

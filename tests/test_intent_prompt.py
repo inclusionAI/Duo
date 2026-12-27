@@ -60,3 +60,13 @@ def test_system_prefix_still_rejects_mismatched_ids(stream, monkeypatch):
     monkeypatch.setattr(stream, "prompt", lambda messages: [0])
     with pytest.raises(ValueError, match="Intent template token/offset mapping differs"):
         stream.system_prefix()
+
+
+def test_v213_prefix_ends_before_user_and_shares_only_description(stream):
+    stream.c2 = True
+    rows, context = stream.system_prefix()
+    text = "".join(map(chr, rows["input_ids"]))
+    assert text.endswith("<|im_start|>assistant\n<wait><|im_end|>\n")
+    assert "USER camera" in text
+    assert [g["section"] for g in rows["text_groups"]] == ["assistant_description"]
+    assert "".join(c for c, keep in zip(text, rows["keep"]) if keep) == '"' + context[0]["text"]

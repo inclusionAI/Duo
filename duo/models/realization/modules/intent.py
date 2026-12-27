@@ -5,6 +5,8 @@ import importlib
 import json
 from pathlib import Path
 
+from duo.models.intent.bundle import read_protocol, video_budget
+
 PROTOCOL = "streaming_special_planning_v2"
 EMOTIONS = ("happy", "sad", "angry", "fearful", "disgusted", "surprised")
 SPECIALS = ["<wait>", "<blank>", "<chunk_160>"] + [f"<emo_{e}>" for e in EMOTIONS]
@@ -20,7 +22,7 @@ def resolve_chunk_token(args, tokenizer, adapter_config):
     path = Path(external) if external else adapter / "protocol_manifest.json"
     if external and not path.is_file():
         raise FileNotFoundError(path)
-    manifest = json.loads(path.read_text()) if path.is_file() else None
+    manifest, path = read_protocol(adapter, path) if path.is_file() else (None, path)
     requested = getattr(args, "intent_chunk_token", "")
     if manifest is None:
         if geometry.name not in ("old", "sana_1_4"):
@@ -73,7 +75,7 @@ def resolve_chunk_token(args, tokenizer, adapter_config):
             for p in sorted(Path(args.intent_adapter).glob("*.safetensors"))
         },
     )
-    if external:
+    if external or (manifest or {}).get("intent_version") == "2.1.3":
         for field, filename in (
             ("adapter_model_sha256", "adapter_model.safetensors"),
             ("adapter_config_sha256", "adapter_config.json"),
@@ -224,6 +226,8 @@ def load(args, *, dtype):
     tokenizer, ids = prepare_tokenizer(args)
     processor = AutoProcessor.from_pretrained(args.intent, local_files_only=True)
     processor.tokenizer = tokenizer
+    protocol = tokenizer.reciprocal_protocol_manifest or {}
+    args.intent_max_pixels = video_budget(protocol, args.intent_max_pixels)
     processor.video_processor.size = {
         "shortest_edge": 1024,
         "longest_edge": args.intent_max_pixels,
@@ -260,6 +264,10 @@ def load(args, *, dtype):
         .eval()
         .requires_grad_(False)
     )
+    if protocol.get("intent_version") == "2.1.3":
+        from duo.models.intent.c2 import install_clock
+
+        install_clock(language_layers(model), adapter / protocol["intent_c2_clock_off"])
     return (
         processor,
         model,

@@ -109,11 +109,12 @@ def prepare_sequence(
         shared = [group for group in text_groups if group["block"] == -1]
         plans = {group["block"]: group for group in text_groups if group["block"] >= 0}
         if (
-            [group["section"] for group in shared] != ["assistant_description", "speech_cue"]
+            [group["section"] for group in shared]
+            not in (["assistant_description"], ["assistant_description", "speech_cue"])
             or set(plans) != set(range(block_count))
-            or len(text_groups) != block_count + 2
+            or len(text_groups) != block_count + len(shared)
         ):
-            raise ValueError("Expected two shared spans and one Assistant body per block")
+            raise ValueError("Expected a description, optional speech cue and one Assistant body per block")
         selected = (
             set(range(block_count)) if target_blocks is None else set(target_blocks[sample_index])
         )

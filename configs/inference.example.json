@@ -18,7 +18,7 @@
     "realization_family": "auto",
     "intent": "weights/intent",
     "intent_adapter": "weights/intent_adapter",
-    "intent_protocol": "weights/intent_adapter/protocol_manifest.json",
+    "intent_protocol": "auto",
     "codec": "weights/codec",
     "speech_recognizer": "weights/speech/recognizer",
     "forced_aligner": "weights/speech/forced-aligner"

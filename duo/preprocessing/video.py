@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from ..models.intent.bundle import read_protocol, video_budget
 from ..serving.common import atomic, native_imports
 from .alignment import aligned_tokens, token_chunks
 
@@ -28,7 +29,8 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(args.adapter, local_files_only=True)
     processor = AutoProcessor.from_pretrained(args.intent, local_files_only=True)
     processor.tokenizer = tokenizer
-    processor.video_processor.size = dict(shortest_edge=1024, longest_edge=16384)
+    protocol, _ = read_protocol(args.adapter, args.protocol)
+    processor.video_processor.size = {"shortest_edge": 1024, "longest_edge": video_budget(protocol)}
     # No ASR text is allowed to manufacture protocol or vision control tokens.
     text = prepared["transcript"]["text"]
     if any(control in text for control in ("<|", "<wait>", "<speak>", "<blank>", "<chunk_")):
@@ -55,7 +57,7 @@ def main():
             tokenizer.decode(ids, skip_special_tokens=False) if ids else "<blank>" for ids in blocks
         ],
         patches=str(patch_path),
-        chunk_token=json.loads(Path(args.protocol).read_text())["chunk_tokens"]["708"],
+        chunk_token=protocol["chunk_tokens"]["708"],
     )
     atomic(path, prepared)
 

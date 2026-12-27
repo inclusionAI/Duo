@@ -73,7 +73,7 @@ class WeightPaths:
     realization_family: str = "auto"
     intent: str = "weights/intent"
     intent_adapter: str = "weights/intent_adapter"
-    intent_protocol: str = "weights/intent_adapter/protocol_manifest.json"
+    intent_protocol: str = "auto"
     codec: str = "weights/codec"
     speech_recognizer: str = DEFAULT_SPEECH_RECOGNIZER
     forced_aligner: str = DEFAULT_FORCED_ALIGNER
@@ -128,6 +128,13 @@ class ServiceConfig:
             return value
         path = Path(value).expanduser()
         return str(path if path.is_absolute() else (self.project_root / path).resolve())
+
+    def intent_protocol_path(self) -> str:
+        if self.weights.intent_protocol != "auto":
+            return self.resolve(self.weights.intent_protocol)
+        adapter = Path(self.resolve(self.weights.intent_adapter))
+        serving = adapter / "serving.protocol.json"
+        return str(serving if serving.is_file() else adapter / "protocol_manifest.json")
 
     def executable(self, value: str) -> str:
         if "/" in value:

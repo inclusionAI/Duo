@@ -79,13 +79,15 @@ Choose a character in **Focus** or **Grid** view, then start a full-duplex video
 Clone the repository and create the model environment:
 
 ```bash
-git clone https://github.com/inclusionAI/Duo.git
+git clone --branch main https://github.com/inclusionAI/Duo.git
 cd Duo
 python -m venv .venv-model
 source .venv-model/bin/activate
 pip install --upgrade pip
 # Install the PyTorch, TorchAudio, and TorchVision wheels matching your CUDA driver.
 pip install -e '.[realization]'
+# Install a compatible FlashAttention 2 wheel or build it with the CUDA toolkit.
+pip install 'flash-attn>=2,<3' --no-build-isolation
 deactivate
 ```
 
@@ -100,7 +102,7 @@ pip install -e '.[speech]'
 deactivate
 ```
 
-The CUDA build tag matters in addition to the package version. Install PyTorch from the index matching the host driver before the editable install. Pip will keep a compatible already-installed build. Optional optimized attention kernels can be installed for the target GPU. `sdpa` is the portable default.
+The CUDA build tag matters in addition to the package version. Install PyTorch from the index matching the host driver before the editable install. Pip will keep a compatible already-installed build. The Intent worker requires FlashAttention 2. The offline Realization worker uses `sdpa`.
 
 ## 🤗 Download Checkpoints
 
@@ -111,6 +113,19 @@ For **offline inference**, download the complete [Duo-1.2-causal-base](https://h
 ```bash
 hf download inclusionAI/Duo-1.2-causal-base --local-dir weights
 ```
+
+With `intent_protocol` set to `auto`, the offline demo selects the bundled serving protocol for Intent v2.1.3 and checks it against `protocol_manifest.json`. Keep both files. The updated bundle enables the C2 attention adapter in `clock_off` mode, the v2 video prompt and the video budget recorded by training. Earlier bundles use their original protocol.
+
+For **Duo 1.2 distilled inference**, keep the base in `weights/`. Download the selected variant into a separate directory. The BF16 adapter needs a link to the matching base backbone. Run the following commands from the repository root on Linux.
+
+```bash
+hf download inclusionAI/Duo-1.2-distill --local-dir weights-distill
+ln -s "$PWD/weights/realization/backbone" weights-distill/realization/backbone
+# For the quantized variant, use this download instead. No backbone link is required.
+# hf download inclusionAI/Duo-1.2-distill-quant --local-dir weights-quant
+```
+
+Set `weights.realization` in `configs/inference.json` to `weights-distill/realization` or `weights-quant/realization`. Leave the remaining paths pointed at the shared base. The default `weights/realization` selects the causal base.
 
 To run the 1.0 distilled or quantized Realization, start with an empty `weights` directory. Download the 1.0 causal bundle and then overlay the selected Realization weights onto the same directory:
 
@@ -132,7 +147,9 @@ weights/
 │   └── backbone/                 # when referenced by complete.json
 ├── intent/                       # base Intent processor and model
 ├── intent_adapter/               # Intent tokenizer and adapter
-│   └── protocol_manifest.json
+│   ├── protocol_manifest.json   # Realization training identity
+│   ├── serving.protocol.json    # Duo 1.2 serving metadata
+│   └── adapters-384.pt           # Duo 1.2 Intent C2 weights
 ├── codec/
 │   ├── video_vae/model.safetensors
 │   └── audio_vae/diffusion_pytorch_model.safetensors
@@ -176,10 +193,10 @@ Set the local model directories in the same file. Absolute paths are accepted:
     "realization_family": "auto",
     "intent": "/models/duo/intent",
     "intent_adapter": "/models/duo/intent_adapter",
-    "intent_protocol": "/models/duo/intent_adapter/protocol_manifest.json",
+    "intent_protocol": "auto",
     "codec": "/models/duo/codec",
-    "speech_recognizer": "/models/speech/recognizer",
-    "forced_aligner": "/models/speech/forced-aligner"
+    "speech_recognizer": "/models/duo/speech/recognizer",
+    "forced_aligner": "/models/duo/speech/forced-aligner"
   }
 }
 ```

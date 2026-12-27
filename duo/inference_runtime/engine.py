@@ -199,7 +199,7 @@ def native_args(state, config, model_id=None):
             "--intent-adapter",
             config.resolve(config.weights.intent_adapter),
             "--intent-protocol-manifest",
-            config.resolve(config.weights.intent_protocol),
+            config.intent_protocol_path(),
             "--duo",
             config.resolve(config.weights.codec),
             "--sliding-window-size",
