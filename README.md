@@ -17,14 +17,14 @@
 
 **Duo** is a Reciprocal World Model that treats intelligence and physical reality as equally fundamental to a world. It continuously perceives audiovisual inputs while responding in real time, enabling full-duplex conversations with natural turn-taking and interruptions.
 
-🚀 **Duo v1.2** brings <img src="./assets/duo-quality.svg" align="absmiddle" alt="dramatically improved video quality" /> and supports <img src="./assets/duo-duration.svg" align="absmiddle" alt="infinite-length video generation" />. Duo takes turns more naturally and answers questions about what it sees. [Streaming inference code](https://github.com/inclusionAI/Duo/tree/inference/vllm-omni-duo) is available now. The updated weights are scheduled for **December 28, 2026**. 👀 **Duo v2.0** is on the way. Stay tuned!
+🚀 **Duo v1.2 is here!** It brings <img src="./assets/duo-quality.svg" align="absmiddle" alt="dramatically improved video quality" /> and supports <img src="./assets/duo-duration.svg" align="absmiddle" alt="infinite-length video generation" /> without visual degradation over time. Duo takes turns more naturally and answers questions about what it sees. [Streaming inference code](https://github.com/inclusionAI/Duo/tree/inference/vllm-omni-duo) is available now. The updated weights are scheduled for **December 28, 2026**. 👀 **Duo v2.0** is on the way. Stay tuned!
 
 ![Video conversations with Duo's realistic and animated avatars](./assets/Duo-github-teaser.avif)
 
 ## 🔥 News
 
 - `2026/12/28`: 🚀 **Scheduled release of Duo v1.2 weights** for the [base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base), [distilled](https://huggingface.co/inclusionAI/Duo-1.2-distill), and [quantized](https://huggingface.co/inclusionAI/Duo-1.2-distill-quant) models.
-  - 🎬 Duo improves video quality and supports continuous generation. See [frames from a three-hour session](#infinite-length-video-generation).
+  - 🎬 Duo delivers dramatically improved video quality and can generate video indefinitely without losing visual detail over time. See [frames from a three-hour session](#infinite-length-video-generation).
   - 💬 Duo can improvise in conversation and knows when to stop speaking. It also answers questions about what it sees, such as “How many people are in the frame?”
   - 🎭 Duo v1.2 shows improved generalization across character types, including lifelike humans, talking animals, mythical creatures, and even everyday objects.
   - ⚡ Duo v1.2 introduces an upgraded interaction pipeline with more accurate speech recognition and a [redesigned web interface](#-interface-preview). New training-free features for event-driven interactions <sup>Coming soon</sup> will offer a preview of Duo v2.0.
@@ -57,7 +57,7 @@ See [Architecture](docs/architecture.md) for the causal visibility and clean com
 | Version | Causal base | Distilled | Quantized | Features / Notes |
 | --- | --- | --- | --- | --- |
 | v1.0 | [Duo-1.0-causal-base](https://huggingface.co/inclusionAI/Duo-1.0-causal-base) | [Duo-1.0-distill](https://huggingface.co/inclusionAI/Duo-1.0-distill) | [Duo-1.0-distill-quant](https://huggingface.co/inclusionAI/Duo-1.0-distill-quant) | Real-time full-duplex audiovisual conversation. |
-| v1.2 | [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base) | [Duo-1.2-distill](https://huggingface.co/inclusionAI/Duo-1.2-distill) | [Duo-1.2-distill-quant](https://huggingface.co/inclusionAI/Duo-1.2-distill-quant) | **Scheduled for Dec 28.** Higher video quality, continuous generation, natural dialogue, visual QA, and [more](#-news). |
+| v1.2 | [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base) 🔄&nbsp;**Updated** | [Duo-1.2-distill](https://huggingface.co/inclusionAI/Duo-1.2-distill) | [Duo-1.2-distill-quant](https://huggingface.co/inclusionAI/Duo-1.2-distill-quant) | **Scheduled for Dec 28.** Higher video quality, continuous generation, natural dialogue, visual QA, and [more](#-news). |
 | v2.0 | Coming soon | Coming soon | Coming soon | Event and visual interaction. |
 
 ## 💻 Interface Preview
