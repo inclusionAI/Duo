@@ -57,7 +57,7 @@ See [Architecture](docs/architecture.md) for the causal visibility and clean com
 | Version | Causal base | Distilled | Quantized | Features / Notes |
 | --- | --- | --- | --- | --- |
 | v1.0 | [Duo-1.0-causal-base](https://huggingface.co/inclusionAI/Duo-1.0-causal-base) | [Duo-1.0-distill](https://huggingface.co/inclusionAI/Duo-1.0-distill) | [Duo-1.0-distill-quant](https://huggingface.co/inclusionAI/Duo-1.0-distill-quant) | Real-time full-duplex audiovisual conversation. |
-| v1.2 | [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base) | [Duo-1.2-distill](https://huggingface.co/inclusionAI/Duo-1.2-distill) | [Duo-1.2-distill-quant](https://huggingface.co/inclusionAI/Duo-1.2-distill-quant) | **Scheduled for Dec 28.** Higher video quality, continuous generation, natural dialogue, visual QA, and [more](#-news). |
+| v1.2 | [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base) 🔄&nbsp;**Updated** | [Duo-1.2-distill](https://huggingface.co/inclusionAI/Duo-1.2-distill) | [Duo-1.2-distill-quant](https://huggingface.co/inclusionAI/Duo-1.2-distill-quant) | **Scheduled for Dec 28.** Higher video quality, continuous generation, natural dialogue, visual QA, and [more](#-news). |
 | v2.0 | Coming soon | Coming soon | Coming soon | Event and visual interaction. |
 
 ## 💻 Interface Preview
