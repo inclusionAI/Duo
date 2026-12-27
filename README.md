@@ -9,50 +9,46 @@
 [![Hugging Face](https://img.shields.io/badge/-Hugging%20Face-FFD21E?logo=huggingface&logoColor=white&labelColor=555)](https://huggingface.co/collections/inclusionAI/duo-v1)
 [![ModelScope](https://img.shields.io/badge/-ModelScope-624AFF?logo=modelscope&logoColor=white&labelColor=555)](https://www.modelscope.cn/collections/inclusionAI/Duo-v1)
 [![GitHub](https://img.shields.io/badge/-GitHub-181717?logo=github&logoColor=white&labelColor=555)](https://github.com/inclusionAI/Duo)
-[![Technical Report](https://img.shields.io/badge/-TechReport-526A78?logo=readthedocs&logoColor=white&labelColor=555)](https://github.com/inclusionAI/Duo/blob/main/assets/Duo_Technical_Report.pdf)
+[![Technical Report](https://img.shields.io/badge/-TechReport-526A78?logo=readthedocs&logoColor=white&labelColor=555)](https://github.com/inclusionAI/Duo/blob/main/assets/Duo_Technical_Report.pdf)<br>
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue?logo=apache&logoColor=white&labelColor=555)](https://www.apache.org/licenses/LICENSE-2.0)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white&labelColor=555)](https://www.python.org/downloads/)
 
-[vLLM-Omni](https://github.com/inclusionAI/Duo/tree/inference/vllm-omni-duo) · [SGLang-Omni](https://github.com/inclusionAI/Duo/tree/inference/sglang-omni-duo)
-
 </div>
 
-**Duo v1** is a Reciprocal World Model that treats intelligence and physical reality as equally fundamental to a world. It continuously perceives audiovisual inputs while responding in real time, enabling spontaneous conversations and interruptions. This **preview release** currently supports basic audiovisual conversation, with an updated version coming soon. The `main` branch provides an offline pipeline for research, while the [`inference/vllm-omni-duo`](https://github.com/inclusionAI/Duo/tree/inference/vllm-omni-duo) and [`inference/sglang-omni-duo`](https://github.com/inclusionAI/Duo/tree/inference/sglang-omni-duo) branches provide accelerated online real-time streaming pipelines.
+**Duo** is a Reciprocal World Model that treats intelligence and physical reality as equally fundamental to a world. It continuously perceives audiovisual inputs while responding in real time, enabling full-duplex conversations with natural turn-taking and interruptions.
+
+🚀 **Duo v1.2** brings <img src="./assets/duo-quality.svg" align="absmiddle" alt="dramatically improved video quality" /> and supports <img src="./assets/duo-duration.svg" align="absmiddle" alt="infinite-length video generation" />. Duo takes turns more naturally and answers questions about what it sees. [Streaming inference code](https://github.com/inclusionAI/Duo/tree/inference/vllm-omni-duo) is available now. The updated weights are scheduled for **December 28, 2026**. 👀 **Duo v2.0** is on the way. Stay tuned!
+
+![Video conversations with Duo's realistic and animated avatars](./assets/Duo-github-teaser.avif)
 
 ## 🔥 News
 
+- `2026/12/28`: 🚀 **Scheduled release of Duo v1.2 weights** for the [base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base), [distilled](https://huggingface.co/inclusionAI/Duo-1.2-distill), and [quantized](https://huggingface.co/inclusionAI/Duo-1.2-distill-quant) models.
+  - 🎬 Duo improves video quality and supports continuous generation. See [frames from a three-hour session](#infinite-length-video-generation).
+  - 💬 Duo can improvise in conversation and knows when to stop speaking. It also answers questions about what it sees, such as “How many people are in the frame?”
+  - 🎭 Duo v1.2 shows improved generalization across character types, including lifelike humans, talking animals, mythical creatures, and even everyday objects.
+  - ⚡ Duo v1.2 introduces an upgraded interaction pipeline with more accurate speech recognition and a [redesigned web interface](#-interface-preview). New training-free features for event-driven interactions <sup>Coming soon</sup> will offer a preview of Duo v2.0.
 - `2026/11/13`: Publish the [Duo paper on arXiv](https://arxiv.org/abs/2611.15131), introducing the Reciprocal World Model and our first implementation for full-duplex audiovisual interaction.
 - `2026/11/13`: Release the [vLLM-Omni](https://github.com/inclusionAI/Duo/tree/inference/vllm-omni-duo) (Recommended) and [SGLang-Omni](https://github.com/inclusionAI/Duo/tree/inference/sglang-omni-duo) streaming pipelines for accelerated, online full-duplex deployment.
-- `2026/11/13`: Release **Duo v1** with [Duo-1.0 causal](https://huggingface.co/inclusionAI/Duo-1.0-causal-base), [distilled](https://huggingface.co/inclusionAI/Duo-1.0-distill), [quantized](https://huggingface.co/inclusionAI/Duo-1.0-distill-quant), and [Duo-1.2 causal](https://huggingface.co/inclusionAI/Duo-1.2-causal-base) model weights, plus [offline inference code](https://github.com/inclusionAI/Duo/tree/main) for research.
+- `2026/11/13`: Release **Duo v1** with [Duo-1.0 causal](https://huggingface.co/inclusionAI/Duo-1.0-causal-base), [distilled](https://huggingface.co/inclusionAI/Duo-1.0-distill), and [quantized](https://huggingface.co/inclusionAI/Duo-1.0-distill-quant) model weights, plus [offline inference code](https://github.com/inclusionAI/Duo/tree/main) for research.
 
 ## ✨ Architecture
 
-![Duo v1 architecture with Intent and Realization modules](./assets/duo-architecture.png)
+### Infinite-Length Video Generation
+
+Duo v1.2 can keep generating video without a fixed duration limit. In these four frames from a **single three-hour session**, the speaker smiles, gestures, and tilts her head while her facial features and the coastline behind her remain consistent.
+
+![Four frames of the same speaker by the coast at 00:00:17, 00:57:51, 02:23:54, and 03:00:05](./assets/duo-three-hour-timeline.svg)
+
+### Duo Streaming Architecture
+
+![Duo v1 architecture with Intent and Realization modules](./assets/Duo-architecture.gif)
 
 **Duo introduces three key technical designs:**
 
-- Leveraging autoregressive modeling for continuous interaction reasoning and participation decisions, rather than restricting it to instruction understanding for diffusion models. 
+- Leveraging autoregressive modeling for continuous interaction reasoning and participation decisions, rather than restricting it to instruction understanding for diffusion models.
 - Constructing chunk-specific conditions and synchronizing tokens across Intent and Realization on a unified timeline. Module-specific attention masks enforce causal dependencies both within and across chunks, preventing access to future inputs.
 - Mitigating distribution shift in both modules through dual rollout distillation, training on autoregressively generated Intent tokens and synthesized audiovisual histories from Realization.
-
-Duo v1 is a preview release for researchers. In the offline pipeline below, user video and ASR text pass through Intent, which guides Realization via intent states. Duo v2 is coming soon and will enable visual interaction by conditioning Realization directly on user audio and video. 
-
-```text
-completed user recording
-    │
-    ├─ Qwen3-ASR + forced alignment ─ user video/text chunks
-    │                                      │
-    └──────────────────────────────────── Intent
-                                           │ intent states
-                                           ▼
-                                      Realization
-                                           │ assistant media latents
-                                           ▼
-                                  streaming media codecs
-                                           │
-                                           ▼
-                                  browser playback and API
-```
 
 See [Architecture](docs/architecture.md) for the causal visibility and clean commitment contract.
 
@@ -60,17 +56,22 @@ See [Architecture](docs/architecture.md) for the causal visibility and clean com
 
 | Version | Causal base | Distilled | Quantized | Features / Notes |
 | --- | --- | --- | --- | --- |
-| v1.0 | [Duo-1.0-causal-base](https://huggingface.co/inclusionAI/Duo-1.0-causal-base) | [Duo-1.0-distill](https://huggingface.co/inclusionAI/Duo-1.0-distill) | [Duo-1.0-distill-quant](https://huggingface.co/inclusionAI/Duo-1.0-distill-quant) | Basic full-duplex realtime audio-visual conversation. |
-| v1.2 | [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base) | Coming soon | Coming soon | Quality improvements. |
-| v2.0 | Coming soon | Coming soon | Coming soon | Visual interaction. |
+| v1.0 | [Duo-1.0-causal-base](https://huggingface.co/inclusionAI/Duo-1.0-causal-base) | [Duo-1.0-distill](https://huggingface.co/inclusionAI/Duo-1.0-distill) | [Duo-1.0-distill-quant](https://huggingface.co/inclusionAI/Duo-1.0-distill-quant) | Real-time full-duplex audiovisual conversation. |
+| v1.2 | [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base) | [Duo-1.2-distill](https://huggingface.co/inclusionAI/Duo-1.2-distill) | [Duo-1.2-distill-quant](https://huggingface.co/inclusionAI/Duo-1.2-distill-quant) | **Scheduled for Dec 28.** Higher video quality, continuous generation, natural dialogue, visual QA, and [more](#-news). |
+| v2.0 | Coming soon | Coming soon | Coming soon | Event and visual interaction. |
 
+## 💻 Interface Preview
+
+Choose a character in **Focus** or **Grid** view, then start a full-duplex video call.
+
+![Duo v1.2 in Focus view with the selected character in the center and a row of character thumbnails below](./assets/Duo-interface.webp)
 
 ## 🛠️ Requirements
 
 - Linux and Python 3.10 or newer
 - FFmpeg and FFprobe on `PATH`
-- CUDA GPUs x2. the default offline configuration assigns one to Intent/codecs and one to Realization
-- enough GPU memory for the selected released checkpoints
+- Two CUDA GPUs for the default offline configuration, one for Intent and the codecs and one for Realization
+- Enough GPU memory for the selected released checkpoints
 - The reference offline deployment uses separate model and speech environments because `qwen-asr` pins its own compatible Transformers version.
 
 ## 🚀 Installation
@@ -103,13 +104,15 @@ The CUDA build tag matters in addition to the package version. Install PyTorch f
 
 ## 🤗 Download Checkpoints
 
-Download the complete [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base) bundle. It already contains every model needed by offline inference, including speech recognition and forced alignment:
+For **Duo v1.2 streaming**, follow the [vLLM-Omni guide](https://github.com/inclusionAI/Duo/blob/inference/vllm-omni-duo/third_party/vllm-omni/apps/duo/README.md#duo-12-bundles). Use a fresh copy of the December 28 base bundle with `intent_adapter/adapters-384.pt` and `intent_adapter/serving.protocol.json`. Keep each distilled variant in its own directory.
+
+For **offline inference**, download the complete [Duo-1.2-causal-base](https://huggingface.co/inclusionAI/Duo-1.2-causal-base) bundle. It already contains every model needed by offline inference, including speech recognition and forced alignment:
 
 ```bash
 hf download inclusionAI/Duo-1.2-causal-base --local-dir weights
 ```
 
-To run the 1.0 distilled or quantized Realization, first download the 1.0 causal bundle and then overlay the selected Realization weights onto the same directory:
+To run the 1.0 distilled or quantized Realization, start with an empty `weights` directory. Download the 1.0 causal bundle and then overlay the selected Realization weights onto the same directory:
 
 ```bash
 hf download inclusionAI/Duo-1.0-causal-base --local-dir weights
@@ -138,7 +141,7 @@ weights/
     └── forced-aligner/
 ```
 
-**Updating an existing DCP download.** If the offline runtime reports `Realization checkpoint file is missing: dcp/.metadata`, download the updated `realization/dcp/.metadata` and `realization/complete.json` from the same model on Hugging Face or ModelScope. Copy both files into their original paths in your local bundle, keeping the existing `*.distcp` shards. The leading dot makes `.metadata` hidden in some file browsers. This update applies to Duo-1.2-causal-base, Duo-1.0-causal-base, and Duo-1.0-distill. [See issue #1](https://github.com/inclusionAI/Duo/issues/1).
+**Restoring missing DCP metadata for the same revision.** If the offline runtime reports `Realization checkpoint file is missing: dcp/.metadata`, download the updated `realization/dcp/.metadata` and `realization/complete.json` from the same model revision on Hugging Face or ModelScope. Copy both files into their original paths in your local bundle, keeping the existing `*.distcp` shards. The leading dot makes `.metadata` hidden in some file browsers. This update applies to Duo-1.2-causal-base, Duo-1.0-causal-base, and Duo-1.0-distill. [See issue #1](https://github.com/inclusionAI/Duo/issues/1).
 
 The runtime reads every weight locally and does not download models at startup. Keep `realization_family` set to `auto`; the manifest selects `student` for causal checkpoints and `realization` for distilled checkpoints. Release manifests also select the validated sampler defaults: 50 Euler steps with flow shift 1.0 for causal-base, and 4 Euler steps with flow shift 5.0 for distilled models. The quantized release is dequantized by the portable offline runtime; optimized FP8 execution is provided by the dedicated serving branches.
 

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="241" height="20" viewBox="0 0 241 20">
+  <defs>
+    <linearGradient id="duration">
+      <stop offset="0%" stop-color="#00776c"/>
+      <stop offset="27%" stop-color="#0769bf"/>
+      <stop offset="54%" stop-color="#7144cd"/>
+      <stop offset="80%" stop-color="#b2267a"/>
+      <stop offset="100%" stop-color="#bd3d36"/>
+    </linearGradient>
+  </defs>
+  <style>
+    text { font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      stop:nth-child(1) { stop-color: #51ddbf; }
+      stop:nth-child(2) { stop-color: #69c1ff; }
+      stop:nth-child(3) { stop-color: #bc9cff; }
+      stop:nth-child(4) { stop-color: #ff91c8; }
+      stop:nth-child(5) { stop-color: #ffad79; }
+    }
+  </style>
+  <text x="1" y="14" textLength="239" lengthAdjust="spacingAndGlyphs" fill="url(#duration)">infinite-length video generation</text>
+</svg>
