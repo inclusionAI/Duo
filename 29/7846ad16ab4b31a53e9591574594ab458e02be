@@ -1,0 +1,31 @@
+LICENSE
+  s_a5bdb882c44962::t_d26b247be6486c 1-201
+README.md
+  s_a5bdb882c44962::t_15f28ec289a546 1,3,5,7-14,16,18,20,22,24,26-33,35,37,39,41,43,45-81,84-93,96-98,101-105,108,110-114,116,118,120,122-134,136,138-154,156-177,180,182
+assets/duo-duration.svg
+  s_a5bdb882c44962::t_d6f5c322b09c89 1-22
+assets/duo-logo.svg
+  s_a5bdb882c44962::t_6f376282200eb9 1-15
+assets/duo-quality.svg
+  s_a5bdb882c44962::t_a26f3cd28873b2 1-22
+assets/duo-three-hour-timeline.svg
+  s_a5bdb882c44962::t_cd4c1d5f2954ea 1-47
+docs/architecture.md
+  s_a5bdb882c44962::t_87ab473631d2c4 1-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "297846ad16ab4b31a53e9591574594ab458e02be",
+  "prompts": {},
+  "sessions": {
+    "s_a5bdb882c44962": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28811-cab3-7293-9e19-c8b388c93231",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Grason-Lu <luguoshan.lgs@antgroup.com>"
+    }
+  }
+}
