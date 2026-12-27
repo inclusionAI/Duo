@@ -1,0 +1,25 @@
+README.md
+  s_a5bdb882c44962::t_4187b6350e8d67 12,18-22,26-30,33,37-45,49,59-61,63-67,73-74,107-109,115,144
+assets/duo-duration.svg
+  s_a5bdb882c44962::t_fc648c3c1911dc 1-22
+assets/duo-quality.svg
+  s_a5bdb882c44962::t_eae784c0add821 1-22
+assets/duo-three-hour-timeline.svg
+  s_a5bdb882c44962::t_ea4d81304b651e 1-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "261d44db6d4044eefbcb4ebda6d6b981ab9b3953",
+  "prompts": {},
+  "sessions": {
+    "s_a5bdb882c44962": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28811-cab3-7293-9e19-c8b388c93231",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Grason-Lu <luguoshan.lgs@antgroup.com>"
+    }
+  }
+}

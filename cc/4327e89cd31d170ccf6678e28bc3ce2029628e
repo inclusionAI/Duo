@@ -1,0 +1,219 @@
+README.md
+  s_a5bdb882c44962::t_39fca90fe566b1 13,24-39
+configs/intent/v213/duo-1.2/serving.protocol.json
+  s_a5bdb882c44962::t_9a04ca3aa707a1 1-89
+configs/intent/v214/serving.protocol.json
+  s_a5bdb882c44962::t_b2111d75609303 1-86
+docs/deployment.md
+  s_a5bdb882c44962::t_a4a0d902937005 9-13,19,33-35,76-77,193-194,290-299
+docs/intent-c2-clock-off.md
+  s_a5bdb882c44962::t_249e0e930e871b 1-22
+docs/model-configuration.md
+  s_a5bdb882c44962::t_544a04d5d31fa4 8-11,18-19
+third_party/vllm-omni/apps/duo/README.md
+  s_a5bdb882c44962::t_f66e385d2590c5 31-36,50-58,74-81,112,118-124,128-129,156-185,269-314,318-334,388-394,398-399,407-439,464-475
+third_party/vllm-omni/apps/duo/deploy.template.yaml
+  s_a5bdb882c44962::t_2e22be1f344687 15-16,67,103-104
+third_party/vllm-omni/apps/duo/prepare.py
+  s_a5bdb882c44962::t_d1edcd5a476c25 27-35,45-75,82-87,92,109-114,133-197,206-211,236,270,278-298,300-303,322-326,329,365-367,369-376,382,384-389,393-394,401-402,409-410,423,432-442
+third_party/vllm-omni/apps/duo/serve.sh
+  s_a5bdb882c44962::t_cd1b31cd41daa5 10,15
+third_party/vllm-omni/apps/duo/session.template.json
+  s_a5bdb882c44962::t_d2d952d92b11e9 17
+third_party/vllm-omni/apps/duo/studio/README.md
+  s_a5bdb882c44962::t_1af67f685f2ea1 5-7,33-56,64-66,69-73
+third_party/vllm-omni/apps/duo/studio/app.js
+  s_a5bdb882c44962::t_144210fed8f3b6 8-9,15-18,30,32,53,65-66,72-124,126-135,148-149,158-161,165-167,172-174,179-182,186-187,197,207,209,216-237,239-322,324-334,338-351,363,366-367,372,394-397,410-411,419-466,468,514-523,526,529,540,544-553,563,565-575,578-582,584,589,591-614,654,657-665,679,683-684,689-690,697-700,703-713,718-726,741,744-749,753-759,765,779-790,795-796,804,819,822-824,839-840,842-845,860-867,870-921,952-966,971-976,983-995,998-1007,1009,1012-1014,1059,1065-1068,1077-1087,1093-1094,1100-1104,1107-1112,1129,1131,1142,1145-1147,1151-1153,1155,1161,1167,1176,1182-1186,1205,1217-1222,1244-1245,1247-1248,1257,1269,1285,1294,1296-1297,1301-1304,1307-1308
+third_party/vllm-omni/apps/duo/studio/backdrop.js
+  s_a5bdb882c44962::t_0cb59919b1b0f7 1-340
+third_party/vllm-omni/apps/duo/studio/carousel.js
+  s_a5bdb882c44962::t_1ed3f750f2ce21 1-168
+third_party/vllm-omni/apps/duo/studio/live.js
+  s_a5bdb882c44962::t_3414ff9425653a 1-3,7,9-12,17-31,33-34,36-43,47-52,79,88,91-95,98,102-106,123-132,144,149,155-157,165-182,190-196,199-213,216-220,223,245-271,277-280,283-286,291-297,300,307-328,330,336-365,370,376-379,383,395-398,420,425-440,451-454,466,470-479,494-496,498,501,506-521,527-542,549-554,557-562,565-566,570-576,592,600,608-622,628-629,631,634-635,647,655,668-676,678,690-698,704-705,713-722,725,731,741-751,753
+third_party/vllm-omni/apps/duo/studio/logo.js
+  s_a5bdb882c44962::t_14bba579e018fe 1-23
+third_party/vllm-omni/apps/duo/studio/media.js
+  s_a5bdb882c44962::t_4b68d4731de4d9 1-13,15-128,130-170,178-231,247-293,310-312,314,320,337,355-440,444,448,458-460,492-493,497-523
+third_party/vllm-omni/apps/duo/studio/metrics.js
+  s_a5bdb882c44962::t_11e552784690f7 1-343
+third_party/vllm-omni/apps/duo/studio/portraits.js
+  s_a5bdb882c44962::t_b4914012c8a901 1-179
+third_party/vllm-omni/apps/duo/studio/runtime_info.js
+  s_a5bdb882c44962::t_b6cc57d62d7500 1-177
+third_party/vllm-omni/apps/duo/studio/service.js
+  s_a5bdb882c44962::t_840ba84d6bf8c5 20-44,47-51,55-66,69,72-76,79,81-89,139-189,210-211,215,218-219,244-246,248,250-258,263,276,281-286
+third_party/vllm-omni/apps/duo/studio/style.css
+  s_a5bdb882c44962::t_87a24292b47b32 3-5,137-142,146-147,150-153,155-178,206-210,212-218,227,229-232,239-251,267,269-283,295,299,304-306,322,355-359,361-362,462,465-467,472,478,481-504,507-540,543,546,549-572,575-577,836-841,898,901-902,915-929,941-947,953-998,1006,1045,1083-1085,1175-1176,1180-1186,1200,1213,1220,1230-1241,1253,1255,1258,1260-1261,1278,1291-1295,1325-1330,1334-1339,1341-1343,1345-1365,1479-1480,1543-1550,1556-1558,1560,1568,1572-1573,1576-1577,1636-1642,1727,1731-2311
+third_party/vllm-omni/apps/duo/studio/test/microphone.test.js
+  s_a5bdb882c44962::t_5bb80cb2960544 1-414
+third_party/vllm-omni/apps/duo/studio/test/portraits.test.js
+  s_a5bdb882c44962::t_4425810666db00 1-173
+third_party/vllm-omni/apps/duo/studio/test/realtime.test.js
+  s_a5bdb882c44962::t_d54559ce11825f 1-595
+third_party/vllm-omni/apps/duo/studio/test/rendering.test.js
+  s_a5bdb882c44962::t_2fc823ce79781c 1-418
+third_party/vllm-omni/apps/duo/studio/test/replay.test.js
+  s_a5bdb882c44962::t_2873b8895c47ca 1-161
+third_party/vllm-omni/apps/duo/studio/test/runtime_info.test.js
+  s_a5bdb882c44962::t_84b4004d4ba2f8 1-120
+third_party/vllm-omni/apps/duo/studio/test/sync.test.js
+  s_a5bdb882c44962::t_0146ba9341dd49 1-89
+third_party/vllm-omni/apps/duo/studio/ui.js
+  s_a5bdb882c44962::t_bb2748c333e109 1-15,19,23,50,63-85,102,107-111,113-120,123,131-162,165-207,211-218,222-247,250-295,297-341,361,382,384,388-389,412,490-564
+third_party/vllm-omni/apps/duo/studio/vite.config.js
+  s_a5bdb882c44962::t_8c06e669c7b6be 13,15-16
+third_party/vllm-omni/apps/duo/tests/test_asr_repetition_guard.py
+  s_a5bdb882c44962::t_fdf0ca98b3934a 1-1081
+third_party/vllm-omni/apps/duo/tests/test_async_trace_and_logs.py
+  s_a5bdb882c44962::t_33fe82ac33aedc 1-233
+third_party/vllm-omni/apps/duo/tests/test_audio_defaults_gateway.py
+  s_a5bdb882c44962::t_1d7181e2b01b2d 1-149
+third_party/vllm-omni/apps/duo/tests/test_camera_frame_resize.py
+  s_a5bdb882c44962::t_f27e317846fb8d 1-86
+third_party/vllm-omni/apps/duo/tests/test_intent_prompt.py
+  s_a5bdb882c44962::t_23b851cfaef587 1-78
+third_party/vllm-omni/apps/duo/tests/test_persona_sync.py
+  s_a5bdb882c44962::t_ac6fa5b62400ab 1-114
+third_party/vllm-omni/apps/duo/tests/test_portrait_geometry.py
+  s_a5bdb882c44962::t_67208addc177cf 1-166
+third_party/vllm-omni/apps/duo/tests/test_recording_diagnostics.py
+  s_a5bdb882c44962::t_fc7f2dfe2d30ac 1-789
+third_party/vllm-omni/apps/duo/tests/test_recording_pip.py
+  s_a5bdb882c44962::t_60c3264b35c9c8 1-296
+third_party/vllm-omni/apps/duo/tests/test_recording_save_only.py
+  s_a5bdb882c44962::t_cc40b5b01564a8 1-130
+third_party/vllm-omni/apps/duo/tests/test_recording_stitch_alignment.py
+  s_a5bdb882c44962::t_62e71e4ae17b4c 1-128
+third_party/vllm-omni/apps/duo/tests/test_runtime_info.py
+  s_a5bdb882c44962::t_f32bf2160b70ce 1-183
+third_party/vllm-omni/apps/duo/tests/test_speaker_gate.py
+  s_a5bdb882c44962::t_d795db91109c4f 74-87,100,102-105,110
+third_party/vllm-omni/apps/duo/web/app.js
+  s_a5bdb882c44962::t_aa44459fffaead 7-17,19-20,22,24,26-42,80,97,99,101,111
+third_party/vllm-omni/apps/duo/web/display_geometry.py
+  s_a5bdb882c44962::t_756bf5aab4e9ba 5-6,8-29
+third_party/vllm-omni/apps/duo/web/file_inference.py
+  s_a5bdb882c44962::t_50a233ded60495 142-158,161-164,269-276,340-341
+third_party/vllm-omni/apps/duo/web/gateway.py
+  s_a5bdb882c44962::t_84a9cc8f1893f7 5,7,11-12,14,16,21,24,26,28,34,109,115,117-137,139-142,158,170-177,179-205,219,233,235-236,238-240,252-258,262,264-283,291-292,296,299,302-308,310-319,321-322,329-331,336-345,347-350,400-401,405-414,416-423,425,429,446-456,466-470,479-534,539-540,542,546-547,572,626,628,650-651,688,690-840,842-843,846,852-877,892-895,899-900,902,912-918
+third_party/vllm-omni/apps/duo/web/index.html
+  s_a5bdb882c44962::t_03965d42ed18a5 6-8,41
+third_party/vllm-omni/apps/duo/web/input_catchup.js
+  s_a5bdb882c44962::t_0f0992365b7da5 29-53
+third_party/vllm-omni/apps/duo/web/persona.py
+  s_a5bdb882c44962::t_5b12c9a9e1d4b5 9,11,15-16,21-241,245,247,249-254,257,259-261,265-275,282,286,298-299,305,309-310
+third_party/vllm-omni/apps/duo/web/personas.json
+  s_a5bdb882c44962::t_9f29ee1acd70f7 6
+third_party/vllm-omni/apps/duo/web/recording.py
+  s_a5bdb882c44962::t_122ade23d56e12 18,21-75,96,141-364,373-378,381,383-388,390-394,396-415,423-424,427,429-430,433-456,458-464,466-471,473,481,485-486,494-496,500-502,504,510,517-540,543-545,557-593,602,605,622,624-630,633,635-637,639-642,646-648,650,654-658,670-676,678-679,688,691,710-711,713-715,726-727,729-731,753,757-760,768-793,797-798,804-809,812,814-817,821-822,832-833,839
+third_party/vllm-omni/apps/duo/web/runtime_info.py
+  s_a5bdb882c44962::t_a38c4a13795421 1-200
+third_party/vllm-omni/apps/duo/web/speaker_gate.py
+  s_a5bdb882c44962::t_8595022fcd430f 5-9,17,91-92,97-100,119-120,122-124,126,131,161,166,170-222
+third_party/vllm-omni/apps/duo/web/sync_personas.py
+  s_a5bdb882c44962::t_1b2a268896c6ce 1-322
+third_party/vllm-omni/tests/model_executor/models/duo/test_action_protocol.py
+  s_a5bdb882c44962::t_aa62a425da241b 45-54,56-71
+third_party/vllm-omni/tests/model_executor/models/duo/test_asr_scheduling.py
+  s_a5bdb882c44962::t_77073dac560ff5 6,9,11,266,279-391
+third_party/vllm-omni/tests/model_executor/models/duo/test_blank_wait.py
+  s_a5bdb882c44962::t_bd23e6512a4a65 1-73
+third_party/vllm-omni/tests/model_executor/models/duo/test_exact_projection.py
+  s_a5bdb882c44962::t_a4a05ccd13c2c1 210-270
+third_party/vllm-omni/tests/model_executor/models/duo/test_frame_v5_pixels.py
+  s_a5bdb882c44962::t_9e19e475c33f48 1-97
+third_party/vllm-omni/tests/model_executor/models/duo/test_graph_prewarm.py
+  s_a5bdb882c44962::t_ec838d1c4309d1 6,34-64
+third_party/vllm-omni/tests/model_executor/models/duo/test_handoff.py
+  s_a5bdb882c44962::t_b15d53d4b2be61 4,104,112-113
+third_party/vllm-omni/tests/model_executor/models/duo/test_intent_c2.py
+  s_a5bdb882c44962::t_476ca2481d0b63 1-161
+third_party/vllm-omni/tests/model_executor/models/duo/test_intent_deepstack.py
+  s_a5bdb882c44962::t_be58d02aeffbf1 1-90
+third_party/vllm-omni/tests/model_executor/models/duo/test_latent_gpu.py
+  s_a5bdb882c44962::t_eefe277101ef3c 1-77
+third_party/vllm-omni/tests/model_executor/models/duo/test_latent_scheduler.py
+  s_a5bdb882c44962::t_4eb84fdecb2ff8 1-82
+third_party/vllm-omni/tests/model_executor/models/duo/test_native_window.py
+  s_a5bdb882c44962::t_bce5114f30818a 9-15,110-299
+third_party/vllm-omni/tests/model_executor/models/duo/test_runtime_prepare.py
+  s_a5bdb882c44962::t_3002ac404e5bcc 24,44-52,96-97,101-197,199-269
+third_party/vllm-omni/tests/model_executor/models/duo/test_web_recording.py
+  s_a5bdb882c44962::t_66d2033607380b 117-152
+third_party/vllm-omni/vllm_omni/diffusion/models/duo/assembly.py
+  s_a5bdb882c44962::t_c0a5967e3766dc 162-185
+third_party/vllm-omni/vllm_omni/diffusion/models/duo/codec.py
+  s_a5bdb882c44962::t_78e08356ff262a 18,127-134,143,472,507-595,610,695-697
+third_party/vllm-omni/vllm_omni/diffusion/models/duo/contracts.py
+  s_a5bdb882c44962::t_974eb4afb75061 90,113-115
+third_party/vllm-omni/vllm_omni/diffusion/models/duo/model_runner.py
+  s_a5bdb882c44962::t_b43e7c60d5d311 102-130
+third_party/vllm-omni/vllm_omni/diffusion/models/duo/pipeline.py
+  s_a5bdb882c44962::t_496f4bb5c821f9 92-94,146-149,406,408-412,549-550
+third_party/vllm-omni/vllm_omni/diffusion/models/duo/profiling.py
+  s_a5bdb882c44962::t_f381c1ff2736f3 17-19,53,55
+third_party/vllm-omni/vllm_omni/diffusion/models/duo/streaming_video.py
+  s_a5bdb882c44962::t_9a83130aaa6914 16,19,22-47,50
+third_party/vllm-omni/vllm_omni/diffusion/models/duo/transformer.py
+  s_a5bdb882c44962::t_fc0545a7ac265a 39,42-45
+third_party/vllm-omni/vllm_omni/engine/duplex/contracts.py
+  s_a5bdb882c44962::t_bebc28fbe79aa2 38
+third_party/vllm-omni/vllm_omni/engine/duplex/session/model_channel.py
+  s_a5bdb882c44962::t_ccc8c7a07296a9 574-582,853-877,908,910,912-913
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/asr_language.py
+  s_a5bdb882c44962::t_6945dc11516152 1-65
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/duplex/av_output.py
+  s_a5bdb882c44962::t_0a533b5595f048 13-32,48-52,56,72-73
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/duplex/blank_wait.py
+  s_a5bdb882c44962::t_fe066524d162d2 3,5,8-36
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/duplex/data_plane.py
+  s_a5bdb882c44962::t_ddb6c0d0f3c030 12,22,136-160,184-187,218-219,227-229,236,239-243,249,259-263,279
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/duplex/plugin.py
+  s_a5bdb882c44962::t_d802257f1d7049 15,29-33,36-37,41-225,241-243,304,374-375,379,384-395,418,480-492,494-497,503,561-563,584,602,618,693,710,713,719-722,730-737,764-770,772-774,776-819,833,838-848,870,877,882-883,899-914,918-920,929-935,940,942,952-955,979-980,1010,1024,1040-1043,1050-1057,1124-1130,1142-1305,1342,1387,1389-1392,1394,1396-1403,1437-1438
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/duplex/session.py
+  s_a5bdb882c44962::t_bf6de07bd857be 12-13,31-53,64-65,84,129-130
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/duplex/trace.py
+  s_a5bdb882c44962::t_72a283d00e87c5 3-5,8,11-12,15-413,427,446
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/frame_v5.py
+  s_a5bdb882c44962::t_05ff5e3970eebd 10,12,18-19,64-78,87,93,95-103,107-108,112-140,149,151-152,155,161,168,240-246
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/intent.py
+  s_a5bdb882c44962::t_415bae5a98c3c0 86-89,100-107,129-146,165-166,171,188,195-196,205-208,222-223,238
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/intent_c2.py
+  s_a5bdb882c44962::t_71230c42085ca2 1-149
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/intent_prompt.py
+  s_a5bdb882c44962::t_ca209b5935418d 1-120
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/native_window.py
+  s_a5bdb882c44962::t_e5f2cca0a6128c 47-188,190,205-206
+third_party/vllm-omni/vllm_omni/model_executor/models/duo/token_mask.py
+  s_a5bdb882c44962::t_28f267a5a5ce3f 29-34,45-48
+tools/c2/record_hf.py
+  s_a5bdb882c44962::t_5698e5cf9570d5 1-85
+tools/c2/replay.py
+  s_a5bdb882c44962::t_ab5015069b2d46 1-599
+tools/clean_repro/README.md
+  s_a5bdb882c44962::t_05cbb91a8ea242 1-29
+tools/clean_repro/replay_cpu.py
+  s_a5bdb882c44962::t_1657fe4e5a7f08 1-292
+tools/clean_repro/replay_tp.py
+  s_a5bdb882c44962::t_fc0ecafabf1feb 1-319
+tools/logging_utils/log_mirror.py
+  s_a5bdb882c44962::t_06830991e186d4 1-232
+tools/logging_utils/log_sink.py
+  s_a5bdb882c44962::t_19dbe58fca0c99 1-260
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cc4327e89cd31d170ccf6678e28bc3ce2029628e",
+  "prompts": {},
+  "sessions": {
+    "s_a5bdb882c44962": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28811-cab3-7293-9e19-c8b388c93231",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Grason-Lu <luguoshan.lgs@antgroup.com>"
+    }
+  }
+}
