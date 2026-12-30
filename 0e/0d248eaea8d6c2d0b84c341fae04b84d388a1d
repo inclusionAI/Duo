@@ -1,0 +1,19 @@
+third_party/vllm-omni/apps/duo/tests/test_runtime_info.py
+  s_a5bdb882c44962::t_9d334502765d15 169-172,174
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0e0d248eaea8d6c2d0b84c341fae04b84d388a1d",
+  "prompts": {},
+  "sessions": {
+    "s_a5bdb882c44962": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28811-cab3-7293-9e19-c8b388c93231",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Grason-Lu <luguoshan.lgs@antgroup.com>"
+    }
+  }
+}
