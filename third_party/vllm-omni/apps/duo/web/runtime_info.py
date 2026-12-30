@@ -161,9 +161,6 @@ def stages_info(session, deploy, release):
 async def pod_ip(host):
     if ip := os.getenv("POD_IP"):
         return ip
-    if match := re.match(r"gpulingjun(\d{12})(?:\.|$)", host):
-        digits = match.group(1)
-        return ".".join(str(int(digits[i : i + 3])) for i in range(0, 12, 3))
     try:
         return await asyncio.wait_for(asyncio.to_thread(socket.gethostbyname, host), timeout=0.3)
     except (OSError, asyncio.TimeoutError):

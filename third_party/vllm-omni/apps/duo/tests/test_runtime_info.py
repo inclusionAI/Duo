@@ -166,8 +166,12 @@ class RuntimeInfoTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_and_invalid_files(self):
         del os.environ["POD_IP"]
-        with patch.object(self.gateway, "gethostname", return_value="gpulingjun010000003004.example"):
+        with (
+            patch.object(self.gateway, "gethostname", return_value="worker.example"),
+            patch("socket.gethostbyname", return_value="10.0.3.4") as resolve,
+        ):
             data = await self.info()
+        resolve.assert_called_once_with("worker.example")
         self.assertEqual(data["service"]["pod_ip"], "10.0.3.4")
         self.assertIsNone(data["intent"]["model"])
         self.assertIsNone(data["service"]["commit"])
