@@ -1,0 +1,19 @@
+duo/runtime/tools/utils.py
+  s_a5bdb882c44962::t_5bb982083df3db 103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ed3af395dac60b804fbd20caaae0e0a97908a6f2",
+  "prompts": {},
+  "sessions": {
+    "s_a5bdb882c44962": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28811-cab3-7293-9e19-c8b388c93231",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Grason-Lu <luguoshan.lgs@antgroup.com>"
+    }
+  }
+}
